@@ -210,49 +210,17 @@ interface ChatHistoryTurn {
   text: string;
 }
 
-function getSquareConfig(): {
-  configured: boolean;
-  environment: 'sandbox' | 'production';
-  applicationId?: string;
-  locationId?: string;
-  accessToken?: string;
-} {
-  const applicationId = (process.env.SQUARE_APPLICATION_ID || '').trim();
-  const locationId = (process.env.SQUARE_LOCATION_ID || '').trim();
-  const accessToken = (process.env.SQUARE_ACCESS_TOKEN || '').trim();
-  const requestedEnv = (process.env.SQUARE_ENVIRONMENT || '').trim().toLowerCase();
-  const environment: 'sandbox' | 'production' =
-    requestedEnv === 'production' && !applicationId.startsWith('sandbox-')
-      ? 'production'
-      : 'sandbox';
-  const configured = Boolean(applicationId && locationId && accessToken);
-  return {
-    configured,
-    environment,
-    applicationId: configured ? applicationId : undefined,
-    locationId: configured ? locationId : undefined,
-    accessToken: configured ? accessToken : undefined,
-  };
-}
-
 function getGooglePayConfig() {
-  const square = getSquareConfig();
   const merchantId = (process.env.GOOGLE_PAY_MERCHANT_ID || '').trim();
   const requestedEnv = (process.env.GOOGLE_PAY_ENVIRONMENT || '').trim().toUpperCase();
   const environment: 'TEST' | 'PRODUCTION' =
     requestedEnv === 'PRODUCTION' && merchantId ? 'PRODUCTION' : 'TEST';
 
-  const gateway =
-    (process.env.GOOGLE_PAY_GATEWAY || '').trim() ||
-    (square.configured ? 'square' : 'example');
+  const gateway = (process.env.GOOGLE_PAY_GATEWAY || '').trim() || 'example';
 
   const gatewayMerchantId =
     (process.env.GOOGLE_PAY_GATEWAY_MERCHANT_ID || '').trim() ||
-    (gateway === 'square' && square.applicationId
-      ? square.applicationId
-      : gateway === 'example'
-      ? 'exampleGatewayMerchantId'
-      : undefined);
+    (gateway === 'example' ? 'exampleGatewayMerchantId' : undefined);
 
   return {
     environment,
@@ -361,15 +329,8 @@ async function startServer() {
   });
 
   app.get('/api/billing/status', (_req, res) => {
-    const square = getSquareConfig();
     res.json({
       googlePay: getGooglePayConfig(),
-      square: {
-        configured: square.configured,
-        environment: square.environment,
-        applicationId: square.applicationId,
-        locationId: square.locationId,
-      },
     });
   });
 
@@ -390,7 +351,6 @@ async function startServer() {
         promoCode?: unknown;
         promoDiscountCents?: unknown;
         paymentToken?: unknown;
-        squareNonce?: unknown;
         paymentMethodType?: unknown;
         cardNetwork?: unknown;
         cardDetails?: unknown;
@@ -429,9 +389,7 @@ async function startServer() {
       });
 
       const gpayConfig = getGooglePayConfig();
-      const square = getSquareConfig();
       const rawToken = typeof body.paymentToken === 'string' ? body.paymentToken.trim() : '';
-      const squareNonce = typeof body.squareNonce === 'string' ? body.squareNonce.trim() : '';
       if (body.paymentMethodType === 'card') {
         res.status(400).json({ error: 'Only Google Pay checkout is enabled.' });
         return;
@@ -443,93 +401,6 @@ async function startServer() {
           : '';
       const renewalDays = billingCycle === 'annual' ? 365 : 30;
       const renewalDate = new Date(Date.now() + renewalDays * 24 * 60 * 60 * 1000).toISOString();
-
-      // Real payment charging via Square Payments API when Square credentials are configured
-      if (finalMonthlyCents > 0 && square.configured && square.accessToken && square.locationId) {
-        if (!squareNonce) {
-          res.status(400).json({ error: 'Missing Square payment token. Please try again.' });
-          return;
-        }
-        const squareBaseUrl =
-          square.environment === 'production'
-            ? 'https://connect.squareup.com'
-            : 'https://connect.squareupsandbox.com';
-
-        const sqResp = await fetch(`${squareBaseUrl}/v2/payments`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${square.accessToken}`,
-            'Square-Version': '2024-11-20',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            source_id: squareNonce,
-            idempotency_key: crypto.randomUUID(),
-            location_id: square.locationId,
-            autocomplete: true,
-            amount_money: {
-              amount: finalMonthlyCents,
-              currency: 'USD',
-            },
-            note: `Mivtzah Routes — ${planDisplayName} Plan (${
-              billingCycle === 'annual' ? 'Annual · 20% Off' : 'Monthly'
-            }) (${authed.email || authed.uid})`.slice(0, 500),
-          }),
-        });
-
-        const sqData = (await sqResp.json()) as {
-          payment?: {
-            id?: string;
-            status?: string;
-            card_details?: {
-              card?: {
-                card_brand?: string;
-                last_4?: string;
-              };
-            };
-          };
-          errors?: Array<{ detail?: string; code?: string }>;
-        };
-
-        if (!sqResp.ok || !sqData.payment?.id) {
-          const msg =
-            sqData.errors?.[0]?.detail ||
-            'Google Pay payment was declined or could not be processed by Square.';
-          res.status(402).json({ error: msg });
-          return;
-        }
-
-        const sqBrand = sqData.payment.card_details?.card?.card_brand || '';
-        const sqLast4 = sqData.payment.card_details?.card?.last_4 || cleanLast4;
-        const formattedBrand =
-          sqBrand === 'VISA'
-            ? 'Visa'
-            : sqBrand === 'MASTERCARD'
-            ? 'Mastercard'
-            : sqBrand === 'AMERICAN_EXPRESS'
-            ? 'Amex'
-            : sqBrand === 'DISCOVER'
-            ? 'Discover'
-            : sqBrand || '';
-
-        res.json({
-          verified: true,
-          mode: 'google_pay',
-          environment: gpayConfig.environment,
-          status: 'active',
-          subscriptionId: `sq_pay_${sqData.payment.id}`,
-          plan,
-          billingCycle,
-          extraProjects,
-          extraStopsPerRoute,
-          extraVolunteers,
-          finalMonthlyCents,
-          renewalDate,
-          paymentMethodBrand: formattedBrand ? `Google Pay (${formattedBrand})` : 'Google Pay',
-          paymentMethodLast4: sqLast4,
-        });
-        return;
-      }
 
       if (finalMonthlyCents > 0 && gpayConfig.environment === 'PRODUCTION') {
         if (!rawToken) {

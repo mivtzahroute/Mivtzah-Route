@@ -25,11 +25,6 @@ import {
   GooglePayRuntimeConfig,
   waitForGooglePaySdk,
 } from '../lib/googlePay';
-import {
-  SquareGooglePayInstance,
-  SquareRuntimeConfig,
-  waitForSquareSdk,
-} from '../lib/squarePay';
 import { EditablePrice, EditableText, useAdminEdit } from './AdminEditable';
 import {
   AlertTriangle,
@@ -170,10 +165,6 @@ export function PricingBillingView({
     gateway: 'example',
     gatewayMerchantId: 'exampleGatewayMerchantId',
   });
-  const [squareConfig, setSquareConfig] = useState<SquareRuntimeConfig>({
-    configured: false,
-    environment: 'sandbox',
-  });
 
   // Google Pay checkout modal state
   const [checkoutModalPlan, setCheckoutModalPlan] = useState<PlanTier | null>(null);
@@ -181,10 +172,6 @@ export function PricingBillingView({
   const [gpayError, setGpayError] = useState<string | null>(null);
   const [payingNow, setPayingNow] = useState(false);
   const gpayButtonHostRef = useRef<HTMLDivElement | null>(null);
-
-  // Square Web Payments Google Pay state (used automatically when SQUARE_* Secrets are set)
-  const squareGpayRef = useRef<SquareGooglePayInstance | null>(null);
-  const [squareGpayState, setSquareGpayState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
 
   // Cancel subscription modal state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -213,15 +200,11 @@ export function PricingBillingView({
         (
           data: {
             googlePay?: GooglePayRuntimeConfig;
-            square?: SquareRuntimeConfig;
           } | null
         ) => {
           if (!active || !data) return;
           if (data.googlePay) {
             setGooglePayConfig(data.googlePay);
-          }
-          if (data.square) {
-            setSquareConfig(data.square);
           }
         }
       )
@@ -416,7 +399,6 @@ export function PricingBillingView({
     async (params: {
       planToPay: PlanTier;
       paymentToken?: string;
-      squareNonce?: string;
       cardNetwork?: string;
       cardDetails?: string;
       testModeConfirm?: boolean;
@@ -444,7 +426,6 @@ export function PricingBillingView({
             extraStopsPerRoute,
             extraVolunteers,
             paymentToken: params.paymentToken,
-            squareNonce: params.squareNonce,
             paymentMethodType: 'google_pay',
             cardNetwork: params.cardNetwork,
             cardDetails: params.cardDetails,
@@ -572,109 +553,9 @@ export function PricingBillingView({
     }
   }, [checkoutModalPlan, modalPricing, googlePayConfig, submitGooglePayOrder]);
 
-  // Mount Square Web Payments SDK Google Pay when Square is configured
+  // Mount Google Pay pay.js button
   useEffect(() => {
-    if (!checkoutModalPlan || !squareConfig.configured || !squareConfig.applicationId || !squareConfig.locationId) {
-      setSquareGpayState('idle');
-      return;
-    }
-
-    let active = true;
-    setSquareGpayState('loading');
-    setGpayError(null);
-
-    const amountUsd = modalPricing ? (modalPricing.finalCents / 100).toFixed(2) : '0.00';
-
-    void (async () => {
-      const loaded = await waitForSquareSdk(squareConfig.environment);
-      if (!active) return;
-      if (!loaded || !window.Square?.payments) {
-        setSquareGpayState('error');
-        setGpayError('Could not load Google Pay via Square.');
-        return;
-      }
-
-      try {
-        const payments = window.Square.payments(
-          squareConfig.applicationId!,
-          squareConfig.locationId!
-        );
-
-        const payReq = payments.paymentRequest({
-          countryCode: 'US',
-          currencyCode: 'USD',
-          total: {
-            amount: amountUsd,
-            label: `Mivtzah Routes — ${modalPricing?.tierObj.name || 'Subscription'}`,
-          },
-        });
-        const gpay = await payments.googlePay(payReq);
-        if (!active) {
-          await gpay.destroy?.().catch(() => {});
-          return;
-        }
-        squareGpayRef.current = gpay;
-        const gpayHost = document.getElementById('square-google-pay-container');
-        if (gpayHost) {
-          gpayHost.innerHTML = '';
-          await gpay.attach('#square-google-pay-container', {
-            buttonColor: 'black',
-            buttonType: 'pay',
-            buttonSizeMode: 'fill',
-          });
-          gpayHost.onclick = async () => {
-            if (!checkoutModalPlan) return;
-            setPayingNow(true);
-            setGpayError(null);
-            try {
-              const tokenResult = await gpay.tokenize();
-              if (tokenResult.status !== 'OK' || !tokenResult.token) {
-                setGpayError(
-                  tokenResult.errors?.[0]?.message || 'Google Pay authorization canceled.'
-                );
-                setPayingNow(false);
-                return;
-              }
-              await submitGooglePayOrder({
-                planToPay: checkoutModalPlan,
-                squareNonce: tokenResult.token,
-                cardNetwork: tokenResult.details?.card?.brand,
-                cardDetails: tokenResult.details?.card?.last4,
-              });
-            } catch {
-              setGpayError('Google Pay could not complete. Please try again.');
-              setPayingNow(false);
-            }
-          };
-          setSquareGpayState('ready');
-        }
-      } catch {
-        if (active) {
-          setSquareGpayState('error');
-          setGpayError('Google Pay could not initialize for this browser session.');
-        }
-      }
-    })();
-
-    return () => {
-      active = false;
-      void squareGpayRef.current?.destroy?.().catch(() => {});
-      squareGpayRef.current = null;
-    };
-  }, [
-    checkoutModalPlan,
-    squareConfig.configured,
-    squareConfig.environment,
-    squareConfig.applicationId,
-    squareConfig.locationId,
-    modalPricing?.finalCents,
-    modalPricing?.tierObj.name,
-    submitGooglePayOrder,
-  ]);
-
-  // Mount direct Google Pay pay.js when Square is NOT configured
-  useEffect(() => {
-    if (!checkoutModalPlan || squareConfig.configured) return;
+    if (!checkoutModalPlan) return;
     let active = true;
     const host = gpayButtonHostRef.current;
     if (host) host.innerHTML = '';
@@ -720,7 +601,7 @@ export function PricingBillingView({
     return () => {
       active = false;
     };
-  }, [checkoutModalPlan, squareConfig.configured, googlePayConfig.environment, handleLaunchGooglePaySheet]);
+  }, [checkoutModalPlan, googlePayConfig.environment, handleLaunchGooglePaySheet]);
 
   async function handleStartPayment(overridePlan?: PlanTier) {
     const planToPay = overridePlan ?? selectedPlan;
@@ -1719,70 +1600,50 @@ export function PricingBillingView({
               )}
 
               {/* Google Pay Section */}
-              {squareConfig.configured ? (
-                <div className="space-y-2.5">
-                  {squareGpayState === 'loading' && (
-                    <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                      <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
-                      <span>Loading Google Pay...</span>
-                    </div>
-                  )}
-                  <div
-                    id="square-google-pay-container"
-                    className={squareGpayState === 'ready' ? 'w-full min-h-[46px]' : 'hidden'}
-                  />
-                  {squareGpayState === 'error' && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                      Google Pay could not initialize in this frame or browser. Open this page directly in Chrome with Google Pay enabled to complete payment.
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {gpayReadyState === 'checking' && (
-                    <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                      <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
-                      <span>Loading Google Pay...</span>
-                    </div>
-                  )}
+              <div className="space-y-2.5">
+                {gpayReadyState === 'checking' && (
+                  <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                    <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+                    <span>Loading Google Pay...</span>
+                  </div>
+                )}
 
-                  <div
-                    ref={gpayButtonHostRef}
-                    className={gpayReadyState === 'ready' ? 'w-full min-h-[46px]' : 'hidden'}
-                  />
+                <div
+                  ref={gpayButtonHostRef}
+                  className={gpayReadyState === 'ready' ? 'w-full min-h-[46px]' : 'hidden'}
+                />
 
-                  {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'TEST' && (
-                    <button
-                      type="button"
-                      disabled={payingNow}
-                      onClick={() =>
-                        void submitGooglePayOrder({
-                          planToPay: checkoutModalPlan,
-                          cardNetwork: 'VISA',
-                          cardDetails: '4242',
-                          testModeConfirm: true,
-                        })
-                      }
-                      className="min-h-[46px] w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-900 disabled:opacity-60 cursor-pointer transition-colors"
-                    >
-                      <GooglePayBadge />
-                      <span>
-                        {payingNow
-                          ? 'Processing Google Pay...'
-                          : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}${
-                              modalPricing.isAnnual ? '/yr' : '/mo'
-                            } with Google Pay`}
-                      </span>
-                    </button>
-                  )}
+                {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'TEST' && (
+                  <button
+                    type="button"
+                    disabled={payingNow}
+                    onClick={() =>
+                      void submitGooglePayOrder({
+                        planToPay: checkoutModalPlan,
+                        cardNetwork: 'VISA',
+                        cardDetails: '4242',
+                        testModeConfirm: true,
+                      })
+                    }
+                    className="min-h-[46px] w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-900 disabled:opacity-60 cursor-pointer transition-colors"
+                  >
+                    <GooglePayBadge />
+                    <span>
+                      {payingNow
+                        ? 'Processing Google Pay...'
+                        : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}${
+                            modalPricing.isAnnual ? '/yr' : '/mo'
+                          } with Google Pay`}
+                    </span>
+                  </button>
+                )}
 
-                  {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'PRODUCTION' && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                      Google Pay could not initialize in this embedded frame or browser. Open this page directly in Chrome with a Google Pay card saved to pay with Google Pay.
-                    </div>
-                  )}
-                </div>
-              )}
+                {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'PRODUCTION' && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                    Google Pay could not initialize in this embedded frame or browser. Open this page directly in Chrome with a Google Pay card saved to pay with Google Pay.
+                  </div>
+                )}
+              </div>
 
               <div className="flex items-center justify-between pt-1">
                 <span className="text-[11px] text-slate-400">

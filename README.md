@@ -51,3 +51,18 @@ Use the included `Dockerfile` or Node build commands on **Render**, **Railway**,
 - **Build command:** `npm install && npm run build`
 - **Start command:** `npm run start:prod`
 - **Environment variables:** see `.env.example`
+
+## 5. Auto-Push Changes from Local / Codespaces to GitHub
+
+Once your local folder or Codespace is connected to your GitHub remote (`git remote add origin <YOUR_GITHUB_REPO_URL>`):
+
+- Push current changes once:
+  ```bash
+  npm run auto-push
+  ```
+- Automatically commit and push whenever files change:
+  ```bash
+  npm run auto-push:watch
+  ```
+Each push to `main` or `master` also automatically triggers `.github/workflows/deploy.yml` for GitHub Pages.
+
