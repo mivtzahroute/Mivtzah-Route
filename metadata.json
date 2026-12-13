@@ -1,0 +1,6 @@
+{
+  "name": "Solvik Atelier",
+  "description": "Architectural lighting, milled brass luminaires, and carved stone studio objects.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

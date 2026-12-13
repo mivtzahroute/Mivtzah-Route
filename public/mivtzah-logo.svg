@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <radialGradient id="g" cx="42%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#19C2FF" />
+      <stop offset="48%" stop-color="#0073E6" />
+      <stop offset="85%" stop-color="#003DA5" />
+      <stop offset="100%" stop-color="#00236B" />
+    </radialGradient>
+    <clipPath id="c">
+      <circle cx="50" cy="50" r="46" />
+    </clipPath>
+  </defs>
+  <circle cx="50" cy="50" r="46" fill="url(#g)" />
+  <g clip-path="url(#c)">
+    <path d="M27 72C22 63 20 55 21 47" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round" />
+    <polygon points="21,37 13,50 28,49" fill="#FFFFFF" />
+    <path d="M52 54C36 44 21 38 18 29C15 21 25 14 37 12" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" />
+    <path d="M52 54C36 44 21 38 18 29C15 21 25 14 37 12" stroke="#006AE6" stroke-width="2.6" stroke-linecap="round" />
+    <polygon points="46,10 32,6 35,20" fill="#FFFFFF" />
+    <path d="M66 76C73 66 79 58 84 49" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round" />
+    <polygon points="88,41 75,47 86,55" fill="#FFFFFF" />
+    <path d="M20 82C36 74 44 64 46 47C48 31 59 22 74 17" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" />
+    <path d="M20 82C36 74 44 64 46 47C48 31 59 22 74 17" stroke="#006AE6" stroke-width="3.2" stroke-linecap="round" />
+    <polygon points="84,14 68,10 73,25" fill="#FFFFFF" />
+    <path d="M50 4C46 20 50 40 60 56C65 64 68 72 64 82" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" />
+    <path d="M50 4C46 20 50 40 60 56C65 64 68 72 64 82" stroke="#006AE6" stroke-width="2.4" stroke-linecap="round" />
+    <path d="M49 48C63 40 76 32 92 26" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" />
+    <path d="M49 48C63 40 76 32 92 26" stroke="#1CA8FF" stroke-width="3.2" stroke-linecap="round" />
+    <path d="M15 76C39 92 75 84 93 52" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round" />
+    <path d="M15 76C39 92 75 84 93 52" stroke="#007BFF" stroke-width="2.2" stroke-linecap="round" />
+  </g>
+</svg>

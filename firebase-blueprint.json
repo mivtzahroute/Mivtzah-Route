@@ -1,0 +1,400 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated dispatcher or volunteer profile with billing rate defaults and selected SaaS plan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "shliach", "volunteer"] },
+        "plan": { "type": "string", "enum": ["starter", "growth", "pro_plus", "enterprise"] },
+        "baseFeeCents": { "type": "number" },
+        "ratePerMileCents": { "type": "number" },
+        "ratePerStopCents": { "type": "number" },
+        "compedAccess": { "type": "boolean" },
+        "compedReason": { "type": "string", "maxLength": 200 },
+        "extraProjects": { "type": "number" },
+        "extraStopsPerRoute": { "type": "number" },
+        "extraVolunteers": { "type": "number" },
+        "accountCheckInFields": { "type": "array" },
+        "subscriptionStatus": { "type": "string", "enum": ["none", "active", "canceled"] },
+        "subscriptionId": { "type": "string", "maxLength": 128 },
+        "subscriptionMode": { "type": "string", "enum": ["stripe", "google_pay", "sandbox"] },
+        "subscriptionMonthlyCents": { "type": "number" },
+        "subscriptionRenewalDate": { "type": "string", "maxLength": 40 },
+        "subscriptionCanceledAt": { "type": "string", "maxLength": 40 },
+        "paymentMethodBrand": { "type": "string", "maxLength": 32 },
+        "paymentMethodLast4": { "type": "string", "maxLength": 4 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "plan", "baseFeeCents", "ratePerMileCents", "ratePerStopCents", "createdAt", "updatedAt"]
+    },
+    "UserSession": {
+      "title": "UserSession",
+      "description": "Single active session lock per user account so only one device or tab stays signed in at a time.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "sessionId", "deviceLabel", "updatedAt"]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Global application settings managed by admin accounts.",
+      "type": "object",
+      "properties": {
+        "brandTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "defaultServiceMinutes": { "type": "number" },
+        "defaultTravelMode": { "type": "string", "enum": ["DRIVING", "BICYCLING", "WALKING"] },
+        "freeOutreachMode": { "type": "boolean" },
+        "allowVolunteerStatusEdits": { "type": "boolean" },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementText": { "type": "string", "maxLength": 280 },
+        "announcementTone": { "type": "string", "enum": ["info", "success", "warning"] },
+        "textOverrides": { "type": "object" },
+        "priceOverrides": { "type": "object" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandTitle", "defaultServiceMinutes", "defaultTravelMode", "freeOutreachMode", "allowVolunteerStatusEdits", "updatedByUid", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Top-level dispatch campaign or territory project that groups routes and enforces unique non-duplicated stops.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "projectTypeId": { "type": "string", "maxLength": 128 },
+        "projectTypeName": { "type": "string", "maxLength": 120 },
+        "customFields": { "type": "array" },
+        "personStatuses": { "type": "array" },
+        "contactIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "status", "createdAt", "updatedAt"]
+    },
+    "ProjectTypeTemplate": {
+      "title": "ProjectTypeTemplate",
+      "description": "User-defined Mivtzah or outreach project type template with custom fields and person statuses.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "customFields": { "type": "array" },
+        "personStatuses": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "customFields", "personStatuses", "createdAt", "updatedAt"]
+    },
+    "ProjectAssignedAddress": {
+      "title": "ProjectAssignedAddress",
+      "description": "Uniqueness lock record ensuring an address or contact is never added twice within the same project.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "routeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "routeTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "normalizedAddress": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "ownerUid", "routeId", "routeTitle", "normalizedAddress", "createdAt"]
+    },
+    "ContactList": {
+      "title": "ContactList",
+      "description": "Named list of contacts and addresses (e.g., VIP Clients, Eastside Households).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "createdAt", "updatedAt"]
+    },
+    "SavedAddress": {
+      "title": "SavedAddress",
+      "description": "Contact and address record belonging to a ContactList, imported via CSV, paste, or Places autocomplete.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "formattedAddress": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "normalizedKey": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "placeId": { "type": "string", "maxLength": 256 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "accessTag": { "type": "string", "enum": ["none", "locked_gate", "backhouse", "buzzer", "moved"] },
+        "gateCode": { "type": "string", "maxLength": 64 },
+        "personStatus": { "type": "string", "maxLength": 120 },
+        "customFieldValues": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "listId", "label", "formattedAddress", "normalizedKey", "lat", "lng", "createdAt", "updatedAt"]
+    },
+    "RoutePlan": {
+      "title": "RoutePlan",
+      "description": "Multi-stop route inside a Project with assigned volunteer, area label, distance/duration metrics, and billing calculation.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "areaLabel": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "active", "completed"] },
+        "travelMode": { "type": "string", "enum": ["DRIVING", "BICYCLING", "WALKING"] },
+        "assignedVolunteerId": { "type": "string", "maxLength": 128 },
+        "assignedVolunteerName": { "type": "string", "maxLength": 120 },
+        "assignedVolunteerEmail": { "type": "string", "maxLength": 254 },
+        "distanceMeters": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "estimatedChargeCents": { "type": "number" },
+        "stopsCount": { "type": "number" },
+        "checkedInCount": { "type": "number" },
+        "customCheckInFields": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "projectId", "title", "status", "travelMode", "distanceMeters", "durationSeconds", "estimatedChargeCents", "stopsCount", "checkedInCount", "createdAt", "updatedAt"]
+    },
+    "RouteStop": {
+      "title": "RouteStop",
+      "description": "Ordered waypoint inside a route supporting volunteer check-ins and stop notes.",
+      "type": "object",
+      "properties": {
+        "routeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dedupeKey": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sequenceIndex": { "type": "number" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "address": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "placeId": { "type": "string", "maxLength": 256 },
+        "checkedIn": { "type": "boolean" },
+        "checkedInAt": { "type": "string", "maxLength": 64 },
+        "checkedInByUid": { "type": "string", "maxLength": 128 },
+        "checkedInByName": { "type": "string", "maxLength": 120 },
+        "checkInNote": { "type": "string", "maxLength": 400 },
+        "checkInOutcome": { "type": "string", "enum": ["completed", "left_by_door", "come_back", "moved"] },
+        "personStatus": { "type": "string", "maxLength": 120 },
+        "customFieldValues": { "type": "object" },
+        "accessTag": { "type": "string", "enum": ["none", "locked_gate", "backhouse", "buzzer", "moved"] },
+        "gateCode": { "type": "string", "maxLength": 64 },
+        "serviceMinutes": { "type": "number" },
+        "stopFeeCents": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["routeId", "projectId", "dedupeKey", "ownerUid", "sequenceIndex", "label", "address", "lat", "lng", "checkedIn", "stopFeeCents", "createdAt", "updatedAt"]
+    },
+    "Volunteer": {
+      "title": "Volunteer",
+      "description": "Volunteer driver or field courier registered under a dispatcher workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "vehicleType": { "type": "string", "enum": ["Sedan", "Cargo Van", "Bicycle", "On Foot"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "email", "vehicleType", "active", "createdAt", "updatedAt"]
+    },
+    "BillingCharge": {
+      "title": "BillingCharge",
+      "description": "Invoice or route charge billed to a client account with mileage and stop fee breakdown.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "routeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "routeTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "amountCents": { "type": "number" },
+        "baseFeeCents": { "type": "number" },
+        "mileageFeeCents": { "type": "number" },
+        "stopFeeCents": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "paid", "void"] },
+        "paymentReference": { "type": "string", "maxLength": 120 },
+        "isComped": { "type": "boolean" },
+        "promoCode": { "type": "string", "maxLength": 64 },
+        "discountCents": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "projectId", "routeId", "routeTitle", "clientName", "clientEmail", "amountCents", "baseFeeCents", "mileageFeeCents", "stopFeeCents", "status", "createdAt", "updatedAt"]
+    },
+    "PromoCode": {
+      "title": "PromoCode",
+      "description": "Promotional discount or 100% free code created by admin/dispatchers for plans and route billing.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[A-Z0-9_\\-]+$" },
+        "description": { "type": "string", "maxLength": 200 },
+        "discountType": { "type": "string", "enum": ["free", "percent", "fixed_cents"] },
+        "discountValue": { "type": "number" },
+        "appliesTo": { "type": "string", "enum": ["all", "plans", "route_charges"] },
+        "active": { "type": "boolean" },
+        "redemptionCount": { "type": "number" },
+        "maxRedemptions": { "type": "number" },
+        "perUserLimit": { "type": "number" },
+        "expiresAt": { "type": "string", "maxLength": 32 },
+        "minPurchaseCents": { "type": "number" },
+        "maxDiscountCents": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "code", "discountType", "discountValue", "appliesTo", "active", "redemptionCount", "maxRedemptions", "createdAt", "updatedAt"]
+    },
+    "PromoUserRedemption": {
+      "title": "PromoUserRedemption",
+      "description": "Tracks per-user promo code redemption counts to enforce per-account code limits.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "promoId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[A-Z0-9_\\-]+$" },
+        "count": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "promoId", "count", "updatedAt"]
+    },
+    "CheckInReport": {
+      "title": "CheckInReport",
+      "description": "Immutable check-in audit entry created when a volunteer or dispatcher checks in at a route stop.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "routeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "routeTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "stopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stopLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "stopAddress": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "volunteerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "volunteerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "volunteerEmail": { "type": "string", "maxLength": 254 },
+        "outcome": { "type": "string", "enum": ["completed", "left_by_door", "come_back", "moved"] },
+        "personStatus": { "type": "string", "maxLength": 120 },
+        "customFieldValues": { "type": "object" },
+        "accessTag": { "type": "string", "enum": ["none", "locked_gate", "backhouse", "buzzer", "moved"] },
+        "gateCode": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 400 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "checkedInAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "projectId", "routeId", "routeTitle", "stopId", "stopLabel", "stopAddress", "volunteerUid", "volunteerName", "lat", "lng", "checkedInAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit history entry recording creates, edits, deletions, and admin actions across the workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "entityType": { "type": "string", "enum": ["project", "route", "stop", "contact", "list", "volunteer", "charge", "promo", "account", "settings", "checkin"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "entityLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "actorUid", "actorName", "action", "entityType", "entityLabel", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, billing rate defaults, capacity add-on upgrades, comp status, and role."
+    },
+    "/userSessions/{userId}": {
+      "schema": { "$ref": "#/entities/UserSession" },
+      "description": "Single active session lock enforcing one sign-in per account at a time."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Admin-controlled global workspace settings."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Dispatch projects grouping routes and enforcing non-duplicated stops."
+    },
+    "/projects/{projectId}/assignedAddresses/{dedupeKey}": {
+      "schema": { "$ref": "#/entities/ProjectAssignedAddress" },
+      "description": "Lock collection ensuring an address is never duplicated across routes in a project."
+    },
+    "/projectTypes/{templateId}": {
+      "schema": { "$ref": "#/entities/ProjectTypeTemplate" },
+      "description": "Custom reusable project type templates created by dispatchers."
+    },
+    "/contactLists/{listId}": {
+      "schema": { "$ref": "#/entities/ContactList" },
+      "description": "Named contact & address lists."
+    },
+    "/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/SavedAddress" },
+      "description": "Contact and address directory entries linked to a ContactList."
+    },
+    "/routes/{routeId}": {
+      "schema": { "$ref": "#/entities/RoutePlan" },
+      "description": "Multi-stop routes owned by dispatchers and assignable to volunteers."
+    },
+    "/routes/{routeId}/stops/{stopId}": {
+      "schema": { "$ref": "#/entities/RouteStop" },
+      "description": "Stops belonging to a route, supporting volunteer check-ins."
+    },
+    "/volunteers/{volunteerId}": {
+      "schema": { "$ref": "#/entities/Volunteer" },
+      "description": "Volunteer accounts managed by the workspace owner."
+    },
+    "/charges/{chargeId}": {
+      "schema": { "$ref": "#/entities/BillingCharge" },
+      "description": "Client route billing charges and invoice payment tracking."
+    },
+    "/promoCodes/{promoId}": {
+      "schema": { "$ref": "#/entities/PromoCode" },
+      "description": "Promo codes for free or discounted workspace plans and route charges."
+    },
+    "/promoCodes/{promoId}/userRedemptions/{userId}": {
+      "schema": { "$ref": "#/entities/PromoUserRedemption" },
+      "description": "Per-user redemption counters enforcing promo code usage limits."
+    },
+    "/checkins/{checkinId}": {
+      "schema": { "$ref": "#/entities/CheckInReport" },
+      "description": "Audit log of volunteer and dispatcher stop check-ins for reporting."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "History log of edits, creations, and deletions across workspace entities."
+    }
+  }
+}

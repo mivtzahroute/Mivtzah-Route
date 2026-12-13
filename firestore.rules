@@ -1,0 +1,852 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sholomberzwiebelphone@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAssignedVolunteer(routeData) {
+      return isVerifiedUser() &&
+        'assignedVolunteerEmail' in routeData &&
+        routeData.assignedVolunteerEmail is string &&
+        routeData.assignedVolunteerEmail.size() > 0 &&
+        routeData.assignedVolunteerEmail == request.auth.token.email;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'plan',
+          'baseFeeCents', 'ratePerMileCents', 'ratePerStopCents',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'plan',
+          'baseFeeCents', 'ratePerMileCents', 'ratePerStopCents',
+          'compedAccess', 'compedReason',
+          'extraProjects', 'extraStopsPerRoute', 'extraVolunteers',
+          'accountCheckInFields',
+          'subscriptionStatus', 'subscriptionId', 'subscriptionMode',
+          'subscriptionMonthlyCents', 'subscriptionRenewalDate', 'subscriptionCanceledAt',
+          'paymentMethodBrand', 'paymentMethodLast4',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['admin', 'shliach', 'volunteer'] &&
+        data.plan in ['starter', 'growth', 'pro_plus', 'enterprise'] &&
+        data.baseFeeCents is number && data.baseFeeCents >= 0 && data.baseFeeCents <= 1000000 &&
+        data.ratePerMileCents is number && data.ratePerMileCents >= 0 && data.ratePerMileCents <= 100000 &&
+        data.ratePerStopCents is number && data.ratePerStopCents >= 0 && data.ratePerStopCents <= 100000 &&
+        (!('compedAccess' in data) || data.compedAccess is bool) &&
+        (!('compedReason' in data) || (data.compedReason is string && data.compedReason.size() <= 200)) &&
+        (!('extraProjects' in data) || (data.extraProjects is number && data.extraProjects >= 0 && data.extraProjects <= 500)) &&
+        (!('extraStopsPerRoute' in data) || (data.extraStopsPerRoute is number && data.extraStopsPerRoute >= 0 && data.extraStopsPerRoute <= 5000)) &&
+        (!('extraVolunteers' in data) || (data.extraVolunteers is number && data.extraVolunteers >= 0 && data.extraVolunteers <= 5000)) &&
+        (!('accountCheckInFields' in data) || (
+          data.accountCheckInFields is list && data.accountCheckInFields.size() <= 24 &&
+          (data.accountCheckInFields.size() == 0 || data.accountCheckInFields[0] is map)
+        )) &&
+        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['none', 'active', 'canceled']) &&
+        (!('subscriptionId' in data) || (data.subscriptionId is string && data.subscriptionId.size() <= 128)) &&
+        (!('subscriptionMode' in data) || data.subscriptionMode in ['stripe', 'google_pay', 'sandbox']) &&
+        (!('subscriptionMonthlyCents' in data) || (data.subscriptionMonthlyCents is number && data.subscriptionMonthlyCents >= 0 && data.subscriptionMonthlyCents <= 10000000)) &&
+        (!('subscriptionRenewalDate' in data) || (data.subscriptionRenewalDate is string && data.subscriptionRenewalDate.size() <= 40)) &&
+        (!('subscriptionCanceledAt' in data) || (data.subscriptionCanceledAt is string && data.subscriptionCanceledAt.size() <= 40)) &&
+        (!('paymentMethodBrand' in data) || (data.paymentMethodBrand is string && data.paymentMethodBrand.size() <= 32)) &&
+        (!('paymentMethodLast4' in data) || (data.paymentMethodLast4 is string && data.paymentMethodLast4.size() <= 4)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserSession(data) {
+      return data.keys().hasAll(['uid', 'sessionId', 'deviceLabel', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'sessionId', 'deviceLabel', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        isValidId(data.sessionId) &&
+        data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 160 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceSettings(data) {
+      return data.keys().hasAll([
+          'brandTitle', 'defaultServiceMinutes', 'defaultTravelMode',
+          'freeOutreachMode', 'allowVolunteerStatusEdits', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brandTitle', 'defaultServiceMinutes', 'defaultTravelMode',
+          'freeOutreachMode', 'allowVolunteerStatusEdits',
+          'announcementEnabled', 'announcementText', 'announcementTone',
+          'textOverrides', 'priceOverrides', 'planOverrides', 'itemDiscounts',
+          'updatedByUid', 'updatedAt'
+        ]) &&
+        data.brandTitle is string && data.brandTitle.size() >= 1 && data.brandTitle.size() <= 120 &&
+        data.defaultServiceMinutes is number && data.defaultServiceMinutes >= 0 && data.defaultServiceMinutes <= 480 &&
+        data.defaultTravelMode in ['DRIVING', 'BICYCLING', 'WALKING'] &&
+        data.freeOutreachMode is bool &&
+        data.allowVolunteerStatusEdits is bool &&
+        (!('announcementEnabled' in data) || data.announcementEnabled is bool) &&
+        (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 280)) &&
+        (!('announcementTone' in data) || data.announcementTone in ['info', 'success', 'warning']) &&
+        (!('textOverrides' in data) || (data.textOverrides is map && data.textOverrides.size() <= 80)) &&
+        (!('priceOverrides' in data) || (data.priceOverrides is map && data.priceOverrides.size() <= 40)) &&
+        (!('planOverrides' in data) || (data.planOverrides is map && data.planOverrides.size() <= 10)) &&
+        (!('itemDiscounts' in data) || (data.itemDiscounts is map && data.itemDiscounts.size() <= 30)) &&
+        data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerUid', 'name', 'description', 'projectTypeId', 'projectTypeName',
+          'customFields', 'personStatuses', 'contactIds', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        (!('projectTypeId' in data) || (data.projectTypeId is string && data.projectTypeId.size() <= 128)) &&
+        (!('projectTypeName' in data) || (data.projectTypeName is string && data.projectTypeName.size() <= 120)) &&
+        (!('customFields' in data) || (
+          data.customFields is list && data.customFields.size() <= 12 &&
+          (data.customFields.size() == 0 || data.customFields[0] is map)
+        )) &&
+        (!('personStatuses' in data) || (
+          data.personStatuses is list && data.personStatuses.size() <= 16 &&
+          (data.personStatuses.size() == 0 || data.personStatuses[0] is string)
+        )) &&
+        (!('contactIds' in data) || (
+          data.contactIds is list && data.contactIds.size() <= 2000 &&
+          (data.contactIds.size() == 0 || data.contactIds[0] is string)
+        )) &&
+        data.status in ['active', 'archived'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectTypeTemplate(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'customFields', 'personStatuses', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'name', 'description', 'customFields', 'personStatuses', 'createdAt', 'updatedAt']) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        data.customFields is list && data.customFields.size() <= 12 &&
+        (data.customFields.size() == 0 || data.customFields[0] is map) &&
+        data.personStatuses is list && data.personStatuses.size() <= 16 &&
+        (data.personStatuses.size() == 0 || data.personStatuses[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectAssignedAddress(data) {
+      return data.keys().hasAll(['projectId', 'ownerUid', 'routeId', 'routeTitle', 'normalizedAddress', 'createdAt']) &&
+        data.keys().hasOnly(['projectId', 'ownerUid', 'routeId', 'routeTitle', 'normalizedAddress', 'createdAt']) &&
+        isValidId(data.projectId) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidId(data.routeId) &&
+        data.routeTitle is string && data.routeTitle.size() >= 1 && data.routeTitle.size() <= 140 &&
+        data.normalizedAddress is string && data.normalizedAddress.size() >= 3 && data.normalizedAddress.size() <= 300 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidContactList(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'name', 'description', 'createdAt', 'updatedAt']) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedAddress(data) {
+      return data.keys().hasAll(['ownerUid', 'listId', 'label', 'formattedAddress', 'normalizedKey', 'lat', 'lng', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'listId', 'label', 'formattedAddress', 'normalizedKey', 'lat', 'lng', 'placeId', 'contactName', 'phone', 'notes', 'accessTag', 'gateCode', 'personStatus', 'customFieldValues', 'createdAt', 'updatedAt']) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidId(data.listId) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.formattedAddress is string && data.formattedAddress.size() >= 3 && data.formattedAddress.size() <= 300 &&
+        isValidId(data.normalizedKey) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        (!('placeId' in data) || (data.placeId is string && data.placeId.size() <= 256)) &&
+        (!('contactName' in data) || (data.contactName is string && data.contactName.size() <= 120)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('accessTag' in data) || data.accessTag in ['none', 'locked_gate', 'backhouse', 'buzzer', 'moved']) &&
+        (!('gateCode' in data) || (data.gateCode is string && data.gateCode.size() <= 64)) &&
+        (!('personStatus' in data) || (data.personStatus is string && data.personStatus.size() <= 120)) &&
+        (!('customFieldValues' in data) || (data.customFieldValues is map && data.customFieldValues.size() <= 24)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoutePlan(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'projectId', 'title', 'status', 'travelMode',
+          'distanceMeters', 'durationSeconds', 'estimatedChargeCents',
+          'stopsCount', 'checkedInCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'projectId', 'title', 'areaLabel', 'status', 'travelMode',
+          'assignedVolunteerId', 'assignedVolunteerName', 'assignedVolunteerEmail',
+          'distanceMeters', 'durationSeconds', 'estimatedChargeCents',
+          'stopsCount', 'checkedInCount', 'customCheckInFields', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidId(data.projectId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('areaLabel' in data) || (data.areaLabel is string && data.areaLabel.size() <= 120)) &&
+        data.status in ['draft', 'active', 'completed'] &&
+        data.travelMode in ['DRIVING', 'BICYCLING', 'WALKING'] &&
+        (!('assignedVolunteerId' in data) || (data.assignedVolunteerId is string && data.assignedVolunteerId.size() <= 128)) &&
+        (!('assignedVolunteerName' in data) || (data.assignedVolunteerName is string && data.assignedVolunteerName.size() <= 120)) &&
+        (!('assignedVolunteerEmail' in data) || (data.assignedVolunteerEmail is string && data.assignedVolunteerEmail.size() <= 254)) &&
+        data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 100000000 &&
+        data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 10000000 &&
+        data.estimatedChargeCents is number && data.estimatedChargeCents >= 0 && data.estimatedChargeCents <= 100000000 &&
+        data.stopsCount is number && data.stopsCount >= 0 && data.stopsCount <= 500 &&
+        data.checkedInCount is number && data.checkedInCount >= 0 && data.checkedInCount <= 500 &&
+        (!('customCheckInFields' in data) || (
+          data.customCheckInFields is list && data.customCheckInFields.size() <= 16 &&
+          (data.customCheckInFields.size() == 0 || data.customCheckInFields[0] is map)
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRouteStop(data) {
+      return data.keys().hasAll([
+          'routeId', 'projectId', 'dedupeKey', 'ownerUid', 'sequenceIndex', 'label', 'address',
+          'lat', 'lng', 'checkedIn', 'stopFeeCents', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'routeId', 'projectId', 'dedupeKey', 'ownerUid', 'sequenceIndex', 'label', 'address',
+          'contactName', 'lat', 'lng', 'placeId', 'checkedIn', 'checkedInAt',
+          'checkedInByUid', 'checkedInByName', 'checkInNote', 'checkInOutcome',
+          'personStatus', 'customFieldValues', 'accessTag', 'gateCode',
+          'serviceMinutes', 'stopFeeCents', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.routeId) &&
+        isValidId(data.projectId) &&
+        isValidId(data.dedupeKey) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.sequenceIndex is number && data.sequenceIndex >= 0 && data.sequenceIndex <= 500 &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.address is string && data.address.size() >= 3 && data.address.size() <= 300 &&
+        (!('contactName' in data) || (data.contactName is string && data.contactName.size() <= 120)) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        (!('placeId' in data) || (data.placeId is string && data.placeId.size() <= 256)) &&
+        data.checkedIn is bool &&
+        (!('checkedInAt' in data) || (data.checkedInAt is string && data.checkedInAt.size() <= 64)) &&
+        (!('checkedInByUid' in data) || (data.checkedInByUid is string && data.checkedInByUid.size() <= 128)) &&
+        (!('checkedInByName' in data) || (data.checkedInByName is string && data.checkedInByName.size() <= 120)) &&
+        (!('checkInNote' in data) || (data.checkInNote is string && data.checkInNote.size() <= 400)) &&
+        (!('checkInOutcome' in data) || data.checkInOutcome in ['completed', 'left_by_door', 'come_back', 'moved']) &&
+        (!('personStatus' in data) || (data.personStatus is string && data.personStatus.size() <= 120)) &&
+        (!('customFieldValues' in data) || (data.customFieldValues is map && data.customFieldValues.size() <= 24)) &&
+        (!('accessTag' in data) || data.accessTag in ['none', 'locked_gate', 'backhouse', 'buzzer', 'moved']) &&
+        (!('gateCode' in data) || (data.gateCode is string && data.gateCode.size() <= 64)) &&
+        (!('serviceMinutes' in data) || (data.serviceMinutes is number && data.serviceMinutes >= 0 && data.serviceMinutes <= 480)) &&
+        data.stopFeeCents is number && data.stopFeeCents >= 0 && data.stopFeeCents <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVolunteer(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'email', 'vehicleType', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'name', 'email', 'phone', 'vehicleType', 'active', 'createdAt', 'updatedAt']) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        data.vehicleType in ['Sedan', 'Cargo Van', 'Bicycle', 'On Foot'] &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBillingCharge(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'projectId', 'routeId', 'routeTitle', 'clientName', 'clientEmail',
+          'amountCents', 'baseFeeCents', 'mileageFeeCents', 'stopFeeCents',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'projectId', 'routeId', 'routeTitle', 'clientName', 'clientEmail',
+          'amountCents', 'baseFeeCents', 'mileageFeeCents', 'stopFeeCents',
+          'status', 'paymentReference', 'isComped', 'promoCode', 'discountCents', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidId(data.projectId) &&
+        isValidId(data.routeId) &&
+        data.routeTitle is string && data.routeTitle.size() >= 1 && data.routeTitle.size() <= 140 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.clientEmail is string && data.clientEmail.size() >= 3 && data.clientEmail.size() <= 254 &&
+        data.amountCents is number && data.amountCents >= 0 && data.amountCents <= 100000000 &&
+        data.baseFeeCents is number && data.baseFeeCents >= 0 && data.baseFeeCents <= 100000000 &&
+        data.mileageFeeCents is number && data.mileageFeeCents >= 0 && data.mileageFeeCents <= 100000000 &&
+        data.stopFeeCents is number && data.stopFeeCents >= 0 && data.stopFeeCents <= 100000000 &&
+        data.status in ['pending', 'paid', 'void'] &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120)) &&
+        (!('isComped' in data) || data.isComped is bool) &&
+        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 64)) &&
+        (!('discountCents' in data) || (data.discountCents is number && data.discountCents >= 0 && data.discountCents <= 100000000)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPromoCode(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'code', 'discountType', 'discountValue', 'appliesTo',
+          'active', 'redemptionCount', 'maxRedemptions', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'code', 'description', 'discountType', 'discountValue', 'appliesTo',
+          'active', 'redemptionCount', 'maxRedemptions',
+          'perUserLimit', 'expiresAt', 'minPurchaseCents', 'maxDiscountCents', 'targetItems',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 64 && data.code.matches('^[A-Z0-9_\\-]+$') &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+        data.discountType in ['free', 'percent', 'fixed_cents'] &&
+        data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 100000000 &&
+        data.appliesTo in ['all', 'plans', 'route_charges'] &&
+        data.active is bool &&
+        data.redemptionCount is number && data.redemptionCount >= 0 && data.redemptionCount <= 1000000 &&
+        data.maxRedemptions is number && data.maxRedemptions >= 0 && data.maxRedemptions <= 1000000 &&
+        (!('perUserLimit' in data) || (data.perUserLimit is number && data.perUserLimit >= 0 && data.perUserLimit <= 1000)) &&
+        (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 32)) &&
+        (!('minPurchaseCents' in data) || (data.minPurchaseCents is number && data.minPurchaseCents >= 0 && data.minPurchaseCents <= 100000000)) &&
+        (!('maxDiscountCents' in data) || (data.maxDiscountCents is number && data.maxDiscountCents >= 0 && data.maxDiscountCents <= 100000000)) &&
+        (!('targetItems' in data) || (data.targetItems is list && data.targetItems.size() <= 20 && (data.targetItems.size() == 0 || data.targetItems[0] is string))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPromoUserRedemption(data) {
+      return data.keys().hasAll(['uid', 'promoId', 'count', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'promoId', 'count', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.promoId is string && data.promoId.size() >= 2 && data.promoId.size() <= 64 && data.promoId.matches('^[A-Z0-9_\\-]+$') &&
+        data.count is number && data.count >= 1 && data.count <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCheckInReport(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'projectId', 'routeId', 'routeTitle', 'stopId', 'stopLabel', 'stopAddress',
+          'volunteerUid', 'volunteerName', 'lat', 'lng', 'checkedInAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'projectId', 'routeId', 'routeTitle', 'stopId', 'stopLabel', 'stopAddress',
+          'volunteerUid', 'volunteerName', 'volunteerEmail', 'outcome', 'personStatus',
+          'customFieldValues', 'accessTag', 'gateCode', 'note', 'lat', 'lng', 'checkedInAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidId(data.projectId) &&
+        isValidId(data.routeId) &&
+        data.routeTitle is string && data.routeTitle.size() >= 1 && data.routeTitle.size() <= 140 &&
+        isValidId(data.stopId) &&
+        data.stopLabel is string && data.stopLabel.size() >= 1 && data.stopLabel.size() <= 120 &&
+        data.stopAddress is string && data.stopAddress.size() >= 3 && data.stopAddress.size() <= 300 &&
+        data.volunteerUid is string && data.volunteerUid.size() >= 1 && data.volunteerUid.size() <= 128 &&
+        data.volunteerName is string && data.volunteerName.size() >= 1 && data.volunteerName.size() <= 120 &&
+        (!('volunteerEmail' in data) || (data.volunteerEmail is string && data.volunteerEmail.size() <= 254)) &&
+        (!('outcome' in data) || data.outcome in ['completed', 'left_by_door', 'come_back', 'moved']) &&
+        (!('personStatus' in data) || (data.personStatus is string && data.personStatus.size() <= 120)) &&
+        (!('customFieldValues' in data) || (data.customFieldValues is map && data.customFieldValues.size() <= 24)) &&
+        (!('accessTag' in data) || data.accessTag in ['none', 'locked_gate', 'backhouse', 'buzzer', 'moved']) &&
+        (!('gateCode' in data) || (data.gateCode is string && data.gateCode.size() <= 64)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.checkedInAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'actorUid', 'actorName', 'action', 'entityType', 'entityLabel', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'actorUid', 'actorEmail', 'actorName', 'action',
+          'entityType', 'entityId', 'entityLabel', 'details', 'createdAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254)) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.entityType in ['project', 'route', 'stop', 'contact', 'list', 'volunteer', 'charge', 'promo', 'account', 'settings', 'checkin'] &&
+        (!('entityId' in data) || (data.entityId is string && data.entityId.size() <= 128)) &&
+        data.entityLabel is string && data.entityLabel.size() >= 1 && data.entityLabel.size() <= 160 &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 400)) &&
+        data.createdAt is timestamp;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(adminId) && isAdmin() &&
+        incoming().keys().hasAll(['grantedByUid', 'updatedAt']) &&
+        incoming().keys().hasOnly(['grantedByUid', 'updatedAt']) &&
+        incoming().grantedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'workspace' || isSignedIn());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) && isAdmin() &&
+        isValidWorkspaceSettings(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role in ['shliach', 'volunteer'] || isAdmin());
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'plan', 'baseFeeCents', 'ratePerMileCents', 'ratePerStopCents',
+              'compedAccess', 'compedReason',
+              'extraProjects', 'extraStopsPerRoute', 'extraVolunteers',
+              'accountCheckInFields',
+              'subscriptionStatus', 'subscriptionId', 'subscriptionMode',
+              'subscriptionMonthlyCents', 'subscriptionRenewalDate', 'subscriptionCanceledAt',
+              'paymentMethodBrand', 'paymentMethodLast4',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    match /userSessions/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidUserSession(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isAdmin());
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(projectId) && isVerifiedUser() &&
+        isValidProject(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId) && isVerifiedUser() &&
+        isValidProject(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'projectTypeId', 'projectTypeName',
+          'customFields', 'personStatuses', 'contactIds', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(projectId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      match /assignedAddresses/{dedupeKey} {
+        function parentProject() {
+          return get(/databases/$(database)/documents/projects/$(projectId)).data;
+        }
+        allow get: if isValidId(projectId) && isValidId(dedupeKey) && isSignedIn() && (
+          parentProject().ownerUid == request.auth.uid || isAdmin()
+        );
+        allow list: if isValidId(projectId) && isSignedIn() && (
+          parentProject().ownerUid == request.auth.uid || isAdmin()
+        );
+        allow create: if isValidId(projectId) && isValidId(dedupeKey) && isVerifiedUser() &&
+          isValidProjectAssignedAddress(incoming()) &&
+          incoming().projectId == projectId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          (parentProject().ownerUid == request.auth.uid || isAdmin()) &&
+          incoming().ownerUid == parentProject().ownerUid;
+        allow update: if false;
+        allow delete: if isValidId(projectId) && isValidId(dedupeKey) && isVerifiedUser() &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          (parentProject().ownerUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    match /projectTypes/{templateId} {
+      allow get: if isValidId(templateId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(templateId) && isVerifiedUser() &&
+        isValidProjectTypeTemplate(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(templateId) && isVerifiedUser() &&
+        isValidProjectTypeTemplate(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'customFields', 'personStatuses', 'updatedAt']);
+      allow delete: if isValidId(templateId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /contactLists/{listId} {
+      allow get: if isValidId(listId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(listId) && isVerifiedUser() &&
+        isValidContactList(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(listId) && isVerifiedUser() &&
+        isValidContactList(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']);
+      allow delete: if isValidId(listId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /addresses/{addressId} {
+      allow get: if isValidId(addressId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(addressId) && isVerifiedUser() &&
+        isValidSavedAddress(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/contactLists/$(incoming().listId));
+      allow update: if isValidId(addressId) && isVerifiedUser() &&
+        isValidSavedAddress(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'listId', 'label', 'formattedAddress', 'normalizedKey', 'lat', 'lng', 'placeId', 'contactName', 'phone', 'notes', 'accessTag', 'gateCode', 'personStatus', 'customFieldValues', 'updatedAt'
+        ]);
+      allow delete: if isValidId(addressId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /routes/{routeId} {
+      allow get: if isValidId(routeId) && isSignedIn() && (
+        existing().ownerUid == request.auth.uid || isAssignedVolunteer(existing()) || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerUid == request.auth.uid || isAssignedVolunteer(existing()) || isAdmin()
+      );
+      allow create: if isValidId(routeId) && isVerifiedUser() &&
+        isValidRoutePlan(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if isValidId(routeId) && isVerifiedUser() &&
+        isValidRoutePlan(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().projectId == existing().projectId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (existing().ownerUid == request.auth.uid || isAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'areaLabel', 'status', 'travelMode',
+              'assignedVolunteerId', 'assignedVolunteerName', 'assignedVolunteerEmail',
+              'distanceMeters', 'durationSeconds', 'estimatedChargeCents',
+              'stopsCount', 'checkedInCount', 'customCheckInFields', 'updatedAt'
+            ])
+          ) ||
+          (
+            isAssignedVolunteer(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkedInCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(routeId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      match /stops/{stopId} {
+        function parentRoute() {
+          return get(/databases/$(database)/documents/routes/$(routeId)).data;
+        }
+
+        allow get: if isValidId(routeId) && isValidId(stopId) && isSignedIn() && (
+          parentRoute().ownerUid == request.auth.uid || isAssignedVolunteer(parentRoute()) || isAdmin()
+        );
+        allow list: if isValidId(routeId) && isSignedIn() && (
+          parentRoute().ownerUid == request.auth.uid || isAssignedVolunteer(parentRoute()) || isAdmin()
+        );
+        allow create: if isValidId(routeId) && isValidId(stopId) && isVerifiedUser() &&
+          isValidRouteStop(incoming()) &&
+          incoming().routeId == routeId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/routes/$(routeId)) &&
+          (parentRoute().ownerUid == request.auth.uid || isAdmin()) &&
+          incoming().ownerUid == parentRoute().ownerUid &&
+          incoming().projectId == parentRoute().projectId;
+        allow update: if isValidId(routeId) && isValidId(stopId) && isVerifiedUser() &&
+          isValidRouteStop(incoming()) &&
+          incoming().routeId == existing().routeId &&
+          incoming().projectId == existing().projectId &&
+          incoming().dedupeKey == existing().dedupeKey &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/routes/$(routeId)) &&
+          (
+            (
+              (parentRoute().ownerUid == request.auth.uid || isAdmin()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'sequenceIndex', 'label', 'address', 'contactName', 'lat', 'lng', 'placeId',
+                'checkedIn', 'checkedInAt', 'checkedInByUid', 'checkedInByName',
+                'checkInNote', 'checkInOutcome', 'personStatus', 'customFieldValues',
+                'accessTag', 'gateCode', 'serviceMinutes', 'stopFeeCents', 'updatedAt'
+              ])
+            ) ||
+            (
+              isAssignedVolunteer(parentRoute()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'checkedIn', 'checkedInAt', 'checkedInByUid', 'checkedInByName',
+                'checkInNote', 'checkInOutcome', 'personStatus', 'customFieldValues',
+                'accessTag', 'gateCode', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(routeId) && isValidId(stopId) && isVerifiedUser() &&
+          exists(/databases/$(database)/documents/routes/$(routeId)) &&
+          (parentRoute().ownerUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    match /volunteers/{volunteerId} {
+      allow get: if isValidId(volunteerId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(volunteerId) && isVerifiedUser() &&
+        isValidVolunteer(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(volunteerId) && isVerifiedUser() &&
+        isValidVolunteer(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'phone', 'vehicleType', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(volunteerId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /charges/{chargeId} {
+      allow get: if isValidId(chargeId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(chargeId) && isVerifiedUser() &&
+        isValidBillingCharge(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/routes/$(incoming().routeId));
+      allow update: if isValidId(chargeId) && isVerifiedUser() &&
+        isValidBillingCharge(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().projectId == existing().projectId &&
+        incoming().routeId == existing().routeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status != 'void' &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientName', 'clientEmail', 'amountCents', 'baseFeeCents', 'mileageFeeCents',
+              'stopFeeCents', 'status', 'paymentReference', 'isComped', 'notes', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientName', 'clientEmail', 'status', 'paymentReference', 'isComped', 'notes', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(chargeId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /promoCodes/{promoId} {
+      allow get: if isValidId(promoId) && isSignedIn();
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(promoId) && isVerifiedUser() &&
+        isValidPromoCode(incoming()) &&
+        incoming().code == promoId &&
+        incoming().redemptionCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(promoId) && isVerifiedUser() &&
+        isValidPromoCode(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (existing().ownerUid == request.auth.uid || isAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'description', 'discountType', 'discountValue', 'appliesTo',
+              'active', 'maxRedemptions', 'perUserLimit', 'expiresAt',
+              'minPurchaseCents', 'maxDiscountCents', 'targetItems', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().active == true &&
+            (existing().maxRedemptions == 0 || existing().redemptionCount < existing().maxRedemptions) &&
+            incoming().redemptionCount == existing().redemptionCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['redemptionCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(promoId) && isVerifiedUser() && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      match /userRedemptions/{userId} {
+        function parentPromo() {
+          return get(/databases/$(database)/documents/promoCodes/$(promoId)).data;
+        }
+        allow get: if isValidId(promoId) && isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(promoId) && isAdmin();
+        allow create: if isValidId(promoId) && isValidId(userId) && isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidPromoUserRedemption(incoming()) &&
+          incoming().uid == request.auth.uid &&
+          incoming().promoId == promoId &&
+          incoming().count == 1 &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/promoCodes/$(promoId)) &&
+          (!('perUserLimit' in parentPromo()) || parentPromo().perUserLimit == 0 || parentPromo().perUserLimit >= 1);
+        allow update: if isValidId(promoId) && isValidId(userId) && isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidPromoUserRedemption(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().promoId == existing().promoId &&
+          incoming().count == existing().count + 1 &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/promoCodes/$(promoId)) &&
+          (!('perUserLimit' in parentPromo()) || parentPromo().perUserLimit == 0 || incoming().count <= parentPromo().perUserLimit);
+        allow delete: if isValidId(promoId) && isValidId(userId) && isAdmin();
+      }
+    }
+
+    match /checkins/{checkinId} {
+      allow get: if isValidId(checkinId) && isSignedIn() && (
+        existing().ownerUid == request.auth.uid ||
+        existing().volunteerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerUid == request.auth.uid ||
+        existing().volunteerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(checkinId) && isVerifiedUser() &&
+        isValidCheckInReport(incoming()) &&
+        incoming().volunteerUid == request.auth.uid &&
+        incoming().checkedInAt == request.time &&
+        exists(/databases/$(database)/documents/routes/$(incoming().routeId)) &&
+        (
+          get(/databases/$(database)/documents/routes/$(incoming().routeId)).data.ownerUid == request.auth.uid ||
+          isAssignedVolunteer(get(/databases/$(database)/documents/routes/$(incoming().routeId)).data) ||
+          isAdmin()
+        ) &&
+        incoming().ownerUid == get(/databases/$(database)/documents/routes/$(incoming().routeId)).data.ownerUid;
+      allow update: if isValidId(checkinId) && isAdmin() &&
+        isValidCheckInReport(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().projectId == existing().projectId &&
+        incoming().routeId == existing().routeId &&
+        incoming().stopId == existing().stopId &&
+        incoming().volunteerUid == existing().volunteerUid &&
+        incoming().checkedInAt == existing().checkedInAt;
+      allow delete: if isValidId(checkinId) && isAdmin();
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (
+        existing().ownerUid == request.auth.uid ||
+        existing().actorUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerUid == request.auth.uid ||
+        existing().actorUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(logId) && isVerifiedUser() &&
+        isValidActivityLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isVerifiedUser() && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+    }
+  }
+}
