@@ -1,0 +1,12 @@
+{
+  "name": "Mivtzah Routes",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "postCreateCommand": "npm install",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "Mivtzah Routes Web App",
+      "onAutoForward": "openBrowser"
+    }
+  }
+}

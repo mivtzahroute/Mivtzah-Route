@@ -1,4 +1,6 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config({ path: '.env.local', override: false });
+dotenv.config({ override: false });
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
@@ -342,6 +344,18 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
+  app.use('/api', (req, res, next) => {
+    const allowedOrigin = (process.env.CORS_ORIGIN || '*').trim();
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'mivtzah-route' });
   });
@@ -418,7 +432,10 @@ async function startServer() {
       const square = getSquareConfig();
       const rawToken = typeof body.paymentToken === 'string' ? body.paymentToken.trim() : '';
       const squareNonce = typeof body.squareNonce === 'string' ? body.squareNonce.trim() : '';
-      const isDirectCard = body.paymentMethodType === 'card';
+      if (body.paymentMethodType === 'card') {
+        res.status(400).json({ error: 'Only Google Pay checkout is enabled.' });
+        return;
+      }
       const testModeConfirm = Boolean(body.testModeConfirm);
       const cleanLast4 =
         typeof body.cardDetails === 'string'
@@ -477,7 +494,7 @@ async function startServer() {
         if (!sqResp.ok || !sqData.payment?.id) {
           const msg =
             sqData.errors?.[0]?.detail ||
-            'Card payment was declined or could not be processed by Square.';
+            'Google Pay payment was declined or could not be processed by Square.';
           res.status(402).json({ error: msg });
           return;
         }
@@ -493,7 +510,7 @@ async function startServer() {
             ? 'Amex'
             : sqBrand === 'DISCOVER'
             ? 'Discover'
-            : sqBrand || (isDirectCard ? 'Card' : 'Google Pay');
+            : sqBrand || '';
 
         res.json({
           verified: true,
@@ -508,36 +525,29 @@ async function startServer() {
           extraVolunteers,
           finalMonthlyCents,
           renewalDate,
-          paymentMethodBrand: isDirectCard ? formattedBrand : `Google Pay (${formattedBrand})`,
+          paymentMethodBrand: formattedBrand ? `Google Pay (${formattedBrand})` : 'Google Pay',
           paymentMethodLast4: sqLast4,
         });
         return;
       }
 
-      if (finalMonthlyCents > 0 && isDirectCard) {
-        if (cleanLast4.length !== 4) {
-          res.status(400).json({ error: 'Please enter valid card details.' });
+      if (finalMonthlyCents > 0 && gpayConfig.environment === 'PRODUCTION') {
+        if (!rawToken) {
+          res.status(400).json({ error: 'Missing Google Pay payment token.' });
           return;
         }
-      } else {
-        if (finalMonthlyCents > 0 && gpayConfig.environment === 'PRODUCTION') {
-          if (!rawToken) {
-            res.status(400).json({ error: 'Missing Google Pay payment token.' });
-            return;
-          }
-          if (gpayConfig.gateway === 'example' || !gpayConfig.gatewayMerchantId) {
-            res.status(503).json({
-              error:
-                'Production Google Pay requires GOOGLE_PAY_MERCHANT_ID, GOOGLE_PAY_GATEWAY, and GOOGLE_PAY_GATEWAY_MERCHANT_ID in Settings > Secrets.',
-            });
-            return;
-          }
+        if (gpayConfig.gateway === 'example' || !gpayConfig.gatewayMerchantId) {
+          res.status(503).json({
+            error:
+              'Production Google Pay requires GOOGLE_PAY_MERCHANT_ID, GOOGLE_PAY_GATEWAY, and GOOGLE_PAY_GATEWAY_MERCHANT_ID in Settings > Secrets.',
+          });
+          return;
         }
+      }
 
-        if (finalMonthlyCents > 0 && !rawToken && !testModeConfirm) {
-          res.status(400).json({ error: 'Please authorize payment with Google Pay or enter a card.' });
-          return;
-        }
+      if (finalMonthlyCents > 0 && !rawToken && !testModeConfirm) {
+        res.status(400).json({ error: 'Please authorize payment with Google Pay.' });
+        return;
       }
 
       const rawNetwork =
@@ -557,8 +567,6 @@ async function startServer() {
       const paymentMethodBrand =
         finalMonthlyCents === 0
           ? 'Free'
-          : isDirectCard
-          ? networkLabel || 'Card'
           : networkLabel
           ? `Google Pay (${networkLabel})`.slice(0, 32)
           : 'Google Pay';
@@ -649,7 +657,7 @@ async function startServer() {
         '- Duplicating Projects & Copying Routes: Duplicate any Project (copies its settings, project contacts, and all routes/stops with fresh check-ins) from the Projects page or project header. Inside any expanded Route, click Copy to Project to duplicate that route and its stops into any other project (or the same project).',
         '- Route Building & Optimization: Create New Route, click any route card to expand it, set a Start Location (GPS or address), click Optimize from Start / Optimize Fastest, bulk edit stop times, outline Polygon or Radius zones on the map, and configure custom Check-In Fields.',
         '- Do Route & Volunteers: Assign routes to volunteer accounts; volunteers sign into Volunteer Mode to follow turn-by-turn directions and record 1-tap check-ins (Completed, Left by Door, Come Back Later, Moved, gate codes, and custom fields). All reports appear in Volunteers & Reports and History.',
-        '- Plans & Billing (Settings -> Plans & Payment): Starters ($0/mo), Small Community ($19/mo), Average Community ($39/mo), Large Community ($79/mo) with 20% off annual billing, paid via Google Pay or Card.',
+        '- Plans & Billing (Settings -> Plans & Payment): Starters ($0/mo), Small Community ($19/mo), Average Community ($39/mo), Large Community ($79/mo) with 20% off annual billing, paid via Google Pay.',
         'Keep answers practical, concise, friendly, and tailored to the user’s workspace state. Never mention internal admin tools or free grants unless the user role is admin.',
         context
           ? `Current Workspace Context: Role=${context.role || 'shliach'}, Project="${context.activeProjectName || 'None'}" (${context.activeProjectType || 'General'}), Active Route="${context.activeRouteTitle || 'None'}" (${context.checkedInCount ?? 0}/${context.stopsCount ?? 0} stops checked in).`
@@ -705,15 +713,8 @@ async function startServer() {
     }
   });
 
-  if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
+  const distPath = path.resolve(__dirname, 'dist');
+  const serveStaticDist = () => {
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       const indexFile = path.join(distPath, 'index.html');
@@ -723,6 +724,21 @@ async function startServer() {
         res.status(404).send('Build output not found. Run npm run build first.');
       }
     });
+  };
+
+  if (!isProduction) {
+    try {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } catch {
+      serveStaticDist();
+    }
+  } else {
+    serveStaticDist();
   }
 
   app.listen(PORT, '0.0.0.0', () => {

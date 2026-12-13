@@ -1,6 +1,7 @@
 import { FormEvent, useRef, useState } from 'react';
 import { Loader2, MessageSquare, Send, X } from 'lucide-react';
 import { MivtzahBrandMark } from './MivtzahLogo';
+import { apiUrl, safeParseJsonResponse } from '../lib/api';
 
 interface ChatMessage {
   role: 'user' | 'model';
@@ -49,7 +50,7 @@ export function AiAssistantDrawer({ workspaceContext, onClose }: AiAssistantDraw
     setLoading(true);
 
     try {
-      const res = await fetch('/api/chat', {
+      const res = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -58,7 +59,10 @@ export function AiAssistantDrawer({ workspaceContext, onClose }: AiAssistantDraw
           context: workspaceContext,
         }),
       });
-      const data = (await res.json()) as { reply?: string; error?: string };
+      const data = await safeParseJsonResponse<{ reply?: string; error?: string }>(
+        res,
+        'AI assistant requires the Node backend server. Run npm run dev / npm start or set VITE_API_BASE_URL.'
+      );
       if (!res.ok || !data.reply) {
         setError(data.error || 'Unable to get a response from the assistant.');
         return;

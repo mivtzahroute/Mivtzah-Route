@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   applyItemDiscountUsd,
   BillingCycle,
@@ -17,6 +17,7 @@ import {
   WorkspaceSettings,
 } from '../types/app';
 import { auth } from '../lib/firebase';
+import { apiUrl, safeParseJsonResponse } from '../lib/api';
 import {
   buildGooglePayPaymentDataRequest,
   buildIsReadyToPayRequest,
@@ -25,7 +26,7 @@ import {
   waitForGooglePaySdk,
 } from '../lib/googlePay';
 import {
-  SquareCardInstance,
+  SquareGooglePayInstance,
   SquareRuntimeConfig,
   waitForSquareSdk,
 } from '../lib/squarePay';
@@ -34,7 +35,6 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  CreditCard,
   Loader2,
   LogOut,
   X,
@@ -130,41 +130,6 @@ function fmtUsd(usd: number): string {
   return usd % 1 === 0 ? `$${usd.toFixed(0)}` : `$${usd.toFixed(2)}`;
 }
 
-function detectCardNetwork(digits: string): 'VISA' | 'MASTERCARD' | 'AMEX' | 'DISCOVER' | 'CARD' {
-  if (/^4/.test(digits)) return 'VISA';
-  if (/^(5[1-5]|2[2-7])/.test(digits)) return 'MASTERCARD';
-  if (/^3[47]/.test(digits)) return 'AMEX';
-  if (/^(6011|65|64[4-9])/.test(digits)) return 'DISCOVER';
-  return 'CARD';
-}
-
-function formatCardNumberInput(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 19);
-  return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
-}
-
-function formatExpiryInput(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 4);
-  if (digits.length <= 2) return digits;
-  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-}
-
-function passesLuhnCheck(digits: string): boolean {
-  if (digits.length < 13 || digits.length > 19) return false;
-  let sum = 0;
-  let alt = false;
-  for (let i = digits.length - 1; i >= 0; i--) {
-    let n = Number(digits[i]);
-    if (alt) {
-      n *= 2;
-      if (n > 9) n -= 9;
-    }
-    sum += n;
-    alt = !alt;
-  }
-  return sum % 10 === 0;
-}
-
 export function PricingBillingView({
   profile,
   routes,
@@ -210,23 +175,16 @@ export function PricingBillingView({
     environment: 'sandbox',
   });
 
-  // Google Pay & Card checkout modal state
+  // Google Pay checkout modal state
   const [checkoutModalPlan, setCheckoutModalPlan] = useState<PlanTier | null>(null);
   const [gpayReadyState, setGpayReadyState] = useState<'checking' | 'ready' | 'unavailable'>('checking');
   const [gpayError, setGpayError] = useState<string | null>(null);
   const [payingNow, setPayingNow] = useState(false);
   const gpayButtonHostRef = useRef<HTMLDivElement | null>(null);
 
-  // Square Web Payments state (used automatically when SQUARE_* Secrets are set)
-  const squareCardRef = useRef<SquareCardInstance | null>(null);
-  const [squareCardState, setSquareCardState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [squareGpayReady, setSquareGpayReady] = useState(false);
-
-  // Direct card input state (used when Square Secrets are not configured yet)
-  const [cardholderName, setCardholderName] = useState('');
-  const [cardNumberInput, setCardNumberInput] = useState('');
-  const [cardExpiryInput, setCardExpiryInput] = useState('');
-  const [cardCvcInput, setCardCvcInput] = useState('');
+  // Square Web Payments Google Pay state (used automatically when SQUARE_* Secrets are set)
+  const squareGpayRef = useRef<SquareGooglePayInstance | null>(null);
+  const [squareGpayState, setSquareGpayState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
 
   // Cancel subscription modal state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -249,8 +207,8 @@ export function PricingBillingView({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/billing/status')
-      .then((r) => (r.ok ? r.json() : null))
+    fetch(apiUrl('/api/billing/status'))
+      .then((r) => (r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null))
       .then(
         (
           data: {
@@ -459,7 +417,6 @@ export function PricingBillingView({
       planToPay: PlanTier;
       paymentToken?: string;
       squareNonce?: string;
-      paymentMethodType?: 'google_pay' | 'card';
       cardNetwork?: string;
       cardDetails?: string;
       testModeConfirm?: boolean;
@@ -474,7 +431,7 @@ export function PricingBillingView({
           return;
         }
 
-        const resp = await fetch('/api/billing/google-pay', {
+        const resp = await fetch(apiUrl('/api/billing/google-pay'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -488,14 +445,14 @@ export function PricingBillingView({
             extraVolunteers,
             paymentToken: params.paymentToken,
             squareNonce: params.squareNonce,
-            paymentMethodType: params.paymentMethodType,
+            paymentMethodType: 'google_pay',
             cardNetwork: params.cardNetwork,
             cardDetails: params.cardDetails,
             testModeConfirm: params.testModeConfirm,
           }),
         });
 
-        const data = (await resp.json()) as {
+        const data = await safeParseJsonResponse<{
           error?: string;
           verified?: boolean;
           subscriptionId?: string;
@@ -504,10 +461,13 @@ export function PricingBillingView({
           finalMonthlyCents?: number;
           paymentMethodBrand?: string;
           paymentMethodLast4?: string;
-        };
+        }>(
+          resp,
+          'Billing checkout requires the Node backend server. Run npm run dev / npm start or set VITE_API_BASE_URL.'
+        );
 
         if (!resp.ok || !data.verified) {
-          setGpayError(data.error || 'Payment could not be completed.');
+          setGpayError(data.error || 'Google Pay payment could not be completed.');
           return;
         }
 
@@ -529,24 +489,19 @@ export function PricingBillingView({
           subscriptionMonthlyCents: data.finalMonthlyCents ?? calc.finalCents,
           subscriptionRenewalDate: data.renewalDate || '',
           subscriptionCanceledAt: '',
-          paymentMethodBrand:
-            data.paymentMethodBrand ||
-            (params.paymentMethodType === 'card' ? 'Card' : 'Google Pay'),
+          paymentMethodBrand: data.paymentMethodBrand || 'Google Pay',
           paymentMethodLast4: data.paymentMethodLast4 || '',
         });
 
         const paidAmount = ((data.finalMonthlyCents ?? calc.finalCents) / 100).toFixed(2);
         const cycleUnit = effectiveCycle === 'annual' ? '/yr' : '/mo';
-        const fallbackLabel = params.paymentMethodType === 'card' ? 'Card' : 'Google Pay';
         const brandDesc = data.paymentMethodLast4
-          ? `${data.paymentMethodBrand || fallbackLabel} •••• ${data.paymentMethodLast4}`
-          : data.paymentMethodBrand || fallbackLabel;
+          ? `${data.paymentMethodBrand || 'Google Pay'} •••• ${data.paymentMethodLast4}`
+          : data.paymentMethodBrand || 'Google Pay';
 
         setCheckoutModalPlan(null);
         setSaveMessage(
-          `${
-            params.paymentMethodType === 'card' ? 'Card' : 'Google Pay'
-          } payment successful ($${paidAmount}${cycleUnit} via ${brandDesc}). Your ${calc.tierObj.name} subscription is now active!`
+          `Google Pay payment successful ($${paidAmount}${cycleUnit} via ${brandDesc}). Your ${calc.tierObj.name} subscription is now active!`
         );
       } catch (err: unknown) {
         setGpayError(
@@ -610,24 +565,22 @@ export function PricingBillingView({
       } else {
         setGpayReadyState('unavailable');
         setGpayError(
-          'Google Pay wallet sheet could not open inside this embedded frame. Use Google Pay (Test Mode) or pay by card below.'
+          'Google Pay wallet sheet could not open inside this embedded frame. Use Google Pay (Test Mode) or open in a full browser tab.'
         );
       }
       setPayingNow(false);
     }
   }, [checkoutModalPlan, modalPricing, googlePayConfig, submitGooglePayOrder]);
 
-  // Mount Square Web Payments SDK Card & Google Pay when Square is configured
+  // Mount Square Web Payments SDK Google Pay when Square is configured
   useEffect(() => {
     if (!checkoutModalPlan || !squareConfig.configured || !squareConfig.applicationId || !squareConfig.locationId) {
-      setSquareCardState('idle');
-      setSquareGpayReady(false);
+      setSquareGpayState('idle');
       return;
     }
 
     let active = true;
-    setSquareCardState('loading');
-    setSquareGpayReady(false);
+    setSquareGpayState('loading');
     setGpayError(null);
 
     const amountUsd = modalPricing ? (modalPricing.finalCents / 100).toFixed(2) : '0.00';
@@ -636,8 +589,8 @@ export function PricingBillingView({
       const loaded = await waitForSquareSdk(squareConfig.environment);
       if (!active) return;
       if (!loaded || !window.Square?.payments) {
-        setSquareCardState('error');
-        setGpayError('Could not load Square secure card fields.');
+        setSquareGpayState('error');
+        setGpayError('Could not load Google Pay via Square.');
         return;
       }
 
@@ -647,83 +600,66 @@ export function PricingBillingView({
           squareConfig.locationId!
         );
 
-        const card = await payments.card();
+        const payReq = payments.paymentRequest({
+          countryCode: 'US',
+          currencyCode: 'USD',
+          total: {
+            amount: amountUsd,
+            label: `Mivtzah Routes — ${modalPricing?.tierObj.name || 'Subscription'}`,
+          },
+        });
+        const gpay = await payments.googlePay(payReq);
         if (!active) {
-          await card.destroy?.().catch(() => {});
+          await gpay.destroy?.().catch(() => {});
           return;
         }
-        const cardHost = document.getElementById('square-card-container');
-        if (cardHost) {
-          cardHost.innerHTML = '';
-          await card.attach('#square-card-container');
-          squareCardRef.current = card;
-          setSquareCardState('ready');
-        }
-
-        try {
-          const payReq = payments.paymentRequest({
-            countryCode: 'US',
-            currencyCode: 'USD',
-            total: {
-              amount: amountUsd,
-              label: `Mivtzah Routes — ${modalPricing?.tierObj.name || 'Subscription'}`,
-            },
+        squareGpayRef.current = gpay;
+        const gpayHost = document.getElementById('square-google-pay-container');
+        if (gpayHost) {
+          gpayHost.innerHTML = '';
+          await gpay.attach('#square-google-pay-container', {
+            buttonColor: 'black',
+            buttonType: 'pay',
+            buttonSizeMode: 'fill',
           });
-          const gpay = await payments.googlePay(payReq);
-          if (!active) {
-            await gpay.destroy?.().catch(() => {});
-            return;
-          }
-          const gpayHost = document.getElementById('square-google-pay-container');
-          if (gpayHost) {
-            gpayHost.innerHTML = '';
-            await gpay.attach('#square-google-pay-container', {
-              buttonColor: 'black',
-              buttonType: 'pay',
-              buttonSizeMode: 'fill',
-            });
-            gpayHost.onclick = async () => {
-              if (!checkoutModalPlan) return;
-              setPayingNow(true);
-              setGpayError(null);
-              try {
-                const tokenResult = await gpay.tokenize();
-                if (tokenResult.status !== 'OK' || !tokenResult.token) {
-                  setGpayError(
-                    tokenResult.errors?.[0]?.message || 'Google Pay authorization canceled.'
-                  );
-                  setPayingNow(false);
-                  return;
-                }
-                await submitGooglePayOrder({
-                  planToPay: checkoutModalPlan,
-                  squareNonce: tokenResult.token,
-                  paymentMethodType: 'google_pay',
-                  cardNetwork: tokenResult.details?.card?.brand,
-                  cardDetails: tokenResult.details?.card?.last4,
-                });
-              } catch {
-                setGpayError('Google Pay could not complete. Try card payment below.');
+          gpayHost.onclick = async () => {
+            if (!checkoutModalPlan) return;
+            setPayingNow(true);
+            setGpayError(null);
+            try {
+              const tokenResult = await gpay.tokenize();
+              if (tokenResult.status !== 'OK' || !tokenResult.token) {
+                setGpayError(
+                  tokenResult.errors?.[0]?.message || 'Google Pay authorization canceled.'
+                );
                 setPayingNow(false);
+                return;
               }
-            };
-            setSquareGpayReady(true);
-          }
-        } catch {
-          if (active) setSquareGpayReady(false);
+              await submitGooglePayOrder({
+                planToPay: checkoutModalPlan,
+                squareNonce: tokenResult.token,
+                cardNetwork: tokenResult.details?.card?.brand,
+                cardDetails: tokenResult.details?.card?.last4,
+              });
+            } catch {
+              setGpayError('Google Pay could not complete. Please try again.');
+              setPayingNow(false);
+            }
+          };
+          setSquareGpayState('ready');
         }
       } catch {
         if (active) {
-          setSquareCardState('error');
-          setGpayError('Unable to initialize Square payment fields.');
+          setSquareGpayState('error');
+          setGpayError('Google Pay could not initialize for this browser session.');
         }
       }
     })();
 
     return () => {
       active = false;
-      void squareCardRef.current?.destroy?.().catch(() => {});
-      squareCardRef.current = null;
+      void squareGpayRef.current?.destroy?.().catch(() => {});
+      squareGpayRef.current = null;
     };
   }, [
     checkoutModalPlan,
@@ -786,87 +722,6 @@ export function PricingBillingView({
     };
   }, [checkoutModalPlan, squareConfig.configured, googlePayConfig.environment, handleLaunchGooglePaySheet]);
 
-  async function handleSquareCardSubmit() {
-    if (!checkoutModalPlan || !squareCardRef.current) return;
-    setPayingNow(true);
-    setGpayError(null);
-    try {
-      const result = await squareCardRef.current.tokenize();
-      if (result.status !== 'OK' || !result.token) {
-        setGpayError(result.errors?.[0]?.message || 'Please check your card details and try again.');
-        setPayingNow(false);
-        return;
-      }
-      await submitGooglePayOrder({
-        planToPay: checkoutModalPlan,
-        squareNonce: result.token,
-        paymentMethodType: 'card',
-        cardNetwork: result.details?.card?.brand,
-        cardDetails: result.details?.card?.last4,
-      });
-    } catch {
-      setGpayError('Unable to verify your card. Please check your card details.');
-      setPayingNow(false);
-    }
-  }
-
-  async function handleCardFormSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!checkoutModalPlan) return;
-
-    if (squareConfig.configured) {
-      await handleSquareCardSubmit();
-      return;
-    }
-
-    const cleanName = cardholderName.trim();
-    const digits = cardNumberInput.replace(/\D/g, '');
-    const expParts = cardExpiryInput.split('/');
-    const expMonth = Number(expParts[0] || 0);
-    const expYearShort = Number(expParts[1] || -1);
-    const cvcDigits = cardCvcInput.replace(/\D/g, '');
-
-    if (cleanName.length < 2) {
-      setGpayError('Please enter the cardholder name.');
-      return;
-    }
-    const isTestEnv = googlePayConfig.environment === 'TEST';
-    const validNumber = isTestEnv
-      ? digits.length >= 13 && digits.length <= 19
-      : passesLuhnCheck(digits);
-    if (!validNumber) {
-      setGpayError('Please enter a valid card number.');
-      return;
-    }
-    const now = new Date();
-    const currentYearShort = now.getFullYear() % 100;
-    const currentMonth = now.getMonth() + 1;
-    if (
-      expParts.length !== 2 ||
-      expParts[1].length !== 2 ||
-      expMonth < 1 ||
-      expMonth > 12 ||
-      expYearShort < currentYearShort ||
-      (expYearShort === currentYearShort && expMonth < currentMonth)
-    ) {
-      setGpayError('Please enter a valid expiration date (MM/YY).');
-      return;
-    }
-    if (cvcDigits.length < 3 || cvcDigits.length > 4) {
-      setGpayError('Please enter a valid 3- or 4-digit security code.');
-      return;
-    }
-
-    const network = detectCardNetwork(digits);
-    const last4 = digits.slice(-4);
-    await submitGooglePayOrder({
-      planToPay: checkoutModalPlan,
-      paymentMethodType: 'card',
-      cardNetwork: network,
-      cardDetails: last4,
-    });
-  }
-
   async function handleStartPayment(overridePlan?: PlanTier) {
     const planToPay = overridePlan ?? selectedPlan;
     setSelectedPlan(planToPay);
@@ -881,12 +736,8 @@ export function PricingBillingView({
       return;
     }
 
-    // Open Google Pay & Card Checkout modal
+    // Open Google Pay Checkout modal
     setGpayError(null);
-    setCardholderName('');
-    setCardNumberInput('');
-    setCardExpiryInput('');
-    setCardCvcInput('');
     setCheckoutModalPlan(planToPay);
   }
 
@@ -900,7 +751,7 @@ export function PricingBillingView({
         return;
       }
 
-      const resp = await fetch('/api/billing/cancel-subscription', {
+      const resp = await fetch(apiUrl('/api/billing/cancel-subscription'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -910,7 +761,10 @@ export function PricingBillingView({
           subscriptionId: profile?.subscriptionId || '',
         }),
       });
-      const data = (await resp.json()) as { canceled?: boolean; canceledAt?: string; error?: string };
+      const data = await safeParseJsonResponse<{ canceled?: boolean; canceledAt?: string; error?: string }>(
+        resp,
+        'Cancellation requires the Node backend server. Run npm run dev / npm start or set VITE_API_BASE_URL.'
+      );
       if (!resp.ok || !data.canceled) {
         setCancelError(data.error || 'Could not cancel subscription right now.');
         return;
@@ -1772,7 +1626,7 @@ export function PricingBillingView({
       </div>
 
 
-      {/* Google Pay & Card Checkout Modal */}
+      {/* Google Pay Checkout Modal */}
       {checkoutModalPlan && modalPricing && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-[2px]"
@@ -1867,10 +1721,21 @@ export function PricingBillingView({
               {/* Google Pay Section */}
               {squareConfig.configured ? (
                 <div className="space-y-2.5">
+                  {squareGpayState === 'loading' && (
+                    <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                      <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+                      <span>Loading Google Pay...</span>
+                    </div>
+                  )}
                   <div
                     id="square-google-pay-container"
-                    className={squareGpayReady ? 'w-full min-h-[46px]' : 'hidden'}
+                    className={squareGpayState === 'ready' ? 'w-full min-h-[46px]' : 'hidden'}
                   />
+                  {squareGpayState === 'error' && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                      Google Pay could not initialize in this frame or browser. Open this page directly in Chrome with Google Pay enabled to complete payment.
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -1912,169 +1777,16 @@ export function PricingBillingView({
                   )}
 
                   {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'PRODUCTION' && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-                      Google Pay express sheet is unavailable in this frame — enter your card details below.
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                      Google Pay could not initialize in this embedded frame or browser. Open this page directly in Chrome with a Google Pay card saved to pay with Google Pay.
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Divider */}
-              <div className="relative flex items-center py-0.5">
-                <div className="grow border-t border-slate-200" />
-                <span className="mx-3 shrink-0 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  Or pay with card
-                </span>
-                <div className="grow border-t border-slate-200" />
-              </div>
-
-              {/* Card Input Form (Square Hosted Fields when configured, or built-in Test Mode card input) */}
-              {squareConfig.configured ? (
-                <form onSubmit={(e) => void handleCardFormSubmit(e)} className="space-y-3">
-                  {squareCardState === 'loading' && (
-                    <div className="flex min-h-[56px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-600">
-                      <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
-                      <span>Loading secure card fields...</span>
-                    </div>
-                  )}
-                  <div
-                    id="square-card-container"
-                    className={squareCardState === 'loading' ? 'hidden' : 'min-h-[56px]'}
-                  />
-                  <button
-                    type="submit"
-                    disabled={payingNow || squareCardState !== 'ready'}
-                    className="min-h-[42px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] disabled:opacity-60 cursor-pointer transition-colors"
-                  >
-                    <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      {payingNow
-                        ? 'Charging Card...'
-                        : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}${
-                            modalPricing.isAnnual ? '/yr' : '/mo'
-                          } with Card`}
-                    </span>
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={(e) => void handleCardFormSubmit(e)} className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="card-holder-name" className="block text-[11px] font-medium text-slate-700">
-                      Name on Card
-                    </label>
-                    {googlePayConfig.environment === 'TEST' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setGpayError(null);
-                          setCardholderName(profile?.displayName || 'Test User');
-                          setCardNumberInput('4242 4242 4242 4242');
-                          setCardExpiryInput('12/28');
-                          setCardCvcInput('123');
-                        }}
-                        className="text-[11px] font-semibold text-[#0D7A6B] hover:underline cursor-pointer"
-                      >
-                        Fill test card
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    id="card-holder-name"
-                    type="text"
-                    required
-                    autoComplete="cc-name"
-                    value={cardholderName}
-                    onChange={(e) => setCardholderName(e.target.value)}
-                    placeholder="Full name"
-                    className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-[#0D7A6B] focus:outline-none"
-                  />
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="card-number" className="block text-[11px] font-medium text-slate-700">
-                        Card Number
-                      </label>
-                      {cardNumberInput.replace(/\D/g, '').length >= 1 && (
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                          {detectCardNetwork(cardNumberInput.replace(/\D/g, ''))}
-                        </span>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <CreditCard
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="card-number"
-                        type="text"
-                        inputMode="numeric"
-                        required
-                        autoComplete="cc-number"
-                        value={cardNumberInput}
-                        onChange={(e) => setCardNumberInput(formatCardNumberInput(e.target.value))}
-                        placeholder="4242 4242 4242 4242"
-                        className="w-full min-h-[38px] rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="card-expiry" className="block text-[11px] font-medium text-slate-700 mb-1">
-                        Expiration
-                      </label>
-                      <input
-                        id="card-expiry"
-                        type="text"
-                        inputMode="numeric"
-                        required
-                        autoComplete="cc-exp"
-                        value={cardExpiryInput}
-                        onChange={(e) => setCardExpiryInput(formatExpiryInput(e.target.value))}
-                        placeholder="MM/YY"
-                        className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="card-cvc" className="block text-[11px] font-medium text-slate-700 mb-1">
-                        CVC
-                      </label>
-                      <input
-                        id="card-cvc"
-                        type="password"
-                        inputMode="numeric"
-                        maxLength={4}
-                        required
-                        autoComplete="cc-csc"
-                        value={cardCvcInput}
-                        onChange={(e) => setCardCvcInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                        placeholder="123"
-                        className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={payingNow}
-                    className="min-h-[42px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] disabled:opacity-60 cursor-pointer transition-colors"
-                  >
-                    <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      {payingNow
-                        ? 'Processing Payment...'
-                        : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}${
-                            modalPricing.isAnnual ? '/yr' : '/mo'
-                          } with Card`}
-                    </span>
-                  </button>
-                </form>
-              )}
-
               <div className="flex items-center justify-between pt-1">
                 <span className="text-[11px] text-slate-400">
-                  Google Pay &amp; Card • Cancel anytime
+                  Google Pay • Cancel anytime
                 </span>
                 <button
                   type="button"
