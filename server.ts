@@ -30,10 +30,10 @@ function loadFirebaseConfig(): FirebaseClientConfig {
 const FIREBASE_CONFIG = loadFirebaseConfig();
 
 const DEFAULT_PLAN_PRICES_USD: Record<string, { name: string; monthlyUsd: number }> = {
-  starter: { name: 'Free', monthlyUsd: 0 },
-  growth: { name: 'Plus', monthlyUsd: 19 },
-  pro_plus: { name: 'Pro Plus', monthlyUsd: 39 },
-  enterprise: { name: 'Fleet & Center', monthlyUsd: 79 },
+  starter: { name: 'Starters', monthlyUsd: 0 },
+  growth: { name: 'Small Community', monthlyUsd: 19 },
+  pro_plus: { name: 'Average Community', monthlyUsd: 39 },
+  enterprise: { name: 'Large Community', monthlyUsd: 79 },
 };
 
 const STOPS_ADDON_MAP: Record<number, { key: string; defaultUsd: number }> = {
@@ -208,17 +208,49 @@ interface ChatHistoryTurn {
   text: string;
 }
 
+function getSquareConfig(): {
+  configured: boolean;
+  environment: 'sandbox' | 'production';
+  applicationId?: string;
+  locationId?: string;
+  accessToken?: string;
+} {
+  const applicationId = (process.env.SQUARE_APPLICATION_ID || '').trim();
+  const locationId = (process.env.SQUARE_LOCATION_ID || '').trim();
+  const accessToken = (process.env.SQUARE_ACCESS_TOKEN || '').trim();
+  const requestedEnv = (process.env.SQUARE_ENVIRONMENT || '').trim().toLowerCase();
+  const environment: 'sandbox' | 'production' =
+    requestedEnv === 'production' && !applicationId.startsWith('sandbox-')
+      ? 'production'
+      : 'sandbox';
+  const configured = Boolean(applicationId && locationId && accessToken);
+  return {
+    configured,
+    environment,
+    applicationId: configured ? applicationId : undefined,
+    locationId: configured ? locationId : undefined,
+    accessToken: configured ? accessToken : undefined,
+  };
+}
+
 function getGooglePayConfig() {
+  const square = getSquareConfig();
   const merchantId = (process.env.GOOGLE_PAY_MERCHANT_ID || '').trim();
   const requestedEnv = (process.env.GOOGLE_PAY_ENVIRONMENT || '').trim().toUpperCase();
   const environment: 'TEST' | 'PRODUCTION' =
     requestedEnv === 'PRODUCTION' && merchantId ? 'PRODUCTION' : 'TEST';
 
-  const gateway = (process.env.GOOGLE_PAY_GATEWAY || '').trim() || 'example';
+  const gateway =
+    (process.env.GOOGLE_PAY_GATEWAY || '').trim() ||
+    (square.configured ? 'square' : 'example');
 
   const gatewayMerchantId =
     (process.env.GOOGLE_PAY_GATEWAY_MERCHANT_ID || '').trim() ||
-    (gateway === 'example' ? 'exampleGatewayMerchantId' : undefined);
+    (gateway === 'square' && square.applicationId
+      ? square.applicationId
+      : gateway === 'example'
+      ? 'exampleGatewayMerchantId'
+      : undefined);
 
   return {
     environment,
@@ -234,6 +266,7 @@ async function computeAuthoritativePlanPrice(params: {
   extraProjects: number;
   extraStopsPerRoute: number;
   extraVolunteers: number;
+  billingCycle?: 'monthly' | 'annual';
   promoCode?: unknown;
   promoDiscountCents?: unknown;
 }) {
@@ -278,7 +311,12 @@ async function computeAuthoritativePlanPrice(params: {
     livePricing.itemDiscounts
   );
 
-  const subtotalCents = Math.round((discountedPlanUsd + stopsUsd + volUsd + projUsd) * 100);
+  const monthlySubtotalCents = Math.round((discountedPlanUsd + stopsUsd + volUsd + projUsd) * 100);
+  const isAnnual = params.billingCycle === 'annual';
+  // 20% off when paid annually (12 months * 0.80)
+  const subtotalCents = isAnnual
+    ? Math.round(monthlySubtotalCents * 12 * 0.8)
+    : monthlySubtotalCents;
   const hasPromoCode =
     typeof params.promoCode === 'string' && params.promoCode.trim().length >= 2;
   const requestedDiscount = hasPromoCode
@@ -292,6 +330,7 @@ async function computeAuthoritativePlanPrice(params: {
 
   return {
     planDisplayName,
+    billingCycle: isAnnual ? ('annual' as const) : ('monthly' as const),
     hasPromoCode,
     safeDiscountCents,
     finalMonthlyCents,
@@ -308,8 +347,15 @@ async function startServer() {
   });
 
   app.get('/api/billing/status', (_req, res) => {
+    const square = getSquareConfig();
     res.json({
       googlePay: getGooglePayConfig(),
+      square: {
+        configured: square.configured,
+        environment: square.environment,
+        applicationId: square.applicationId,
+        locationId: square.locationId,
+      },
     });
   });
 
@@ -317,18 +363,20 @@ async function startServer() {
     try {
       const authed = await verifyFirebaseIdToken(req);
       if (!authed) {
-        res.status(401).json({ error: 'Please sign in before completing Google Pay payment.' });
+        res.status(401).json({ error: 'Please sign in before completing payment.' });
         return;
       }
 
       const body = req.body as {
         plan?: unknown;
+        billingCycle?: unknown;
         extraProjects?: unknown;
         extraStopsPerRoute?: unknown;
         extraVolunteers?: unknown;
         promoCode?: unknown;
         promoDiscountCents?: unknown;
         paymentToken?: unknown;
+        squareNonce?: unknown;
         paymentMethodType?: unknown;
         cardNetwork?: unknown;
         cardDetails?: unknown;
@@ -341,6 +389,9 @@ async function startServer() {
         res.status(400).json({ error: 'Invalid subscription plan selected.' });
         return;
       }
+
+      const billingCycle: 'monthly' | 'annual' =
+        body.billingCycle === 'annual' ? 'annual' : 'monthly';
 
       const extraProjects = Number(body.extraProjects ?? 0);
       const extraStopsPerRoute = Number(body.extraStopsPerRoute ?? 0);
@@ -355,21 +406,113 @@ async function startServer() {
         return;
       }
 
-      const { finalMonthlyCents } = await computeAuthoritativePlanPrice({
+      const { planDisplayName, finalMonthlyCents } = await computeAuthoritativePlanPrice({
         plan,
         extraProjects,
         extraStopsPerRoute,
         extraVolunteers,
+        billingCycle,
       });
 
       const gpayConfig = getGooglePayConfig();
+      const square = getSquareConfig();
       const rawToken = typeof body.paymentToken === 'string' ? body.paymentToken.trim() : '';
+      const squareNonce = typeof body.squareNonce === 'string' ? body.squareNonce.trim() : '';
       const isDirectCard = body.paymentMethodType === 'card';
       const testModeConfirm = Boolean(body.testModeConfirm);
       const cleanLast4 =
         typeof body.cardDetails === 'string'
           ? body.cardDetails.replace(/\D/g, '').slice(-4)
           : '';
+      const renewalDays = billingCycle === 'annual' ? 365 : 30;
+      const renewalDate = new Date(Date.now() + renewalDays * 24 * 60 * 60 * 1000).toISOString();
+
+      // Real payment charging via Square Payments API when Square credentials are configured
+      if (finalMonthlyCents > 0 && square.configured && square.accessToken && square.locationId) {
+        if (!squareNonce) {
+          res.status(400).json({ error: 'Missing Square payment token. Please try again.' });
+          return;
+        }
+        const squareBaseUrl =
+          square.environment === 'production'
+            ? 'https://connect.squareup.com'
+            : 'https://connect.squareupsandbox.com';
+
+        const sqResp = await fetch(`${squareBaseUrl}/v2/payments`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${square.accessToken}`,
+            'Square-Version': '2024-11-20',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            source_id: squareNonce,
+            idempotency_key: crypto.randomUUID(),
+            location_id: square.locationId,
+            autocomplete: true,
+            amount_money: {
+              amount: finalMonthlyCents,
+              currency: 'USD',
+            },
+            note: `Mivtzah Routes — ${planDisplayName} Plan (${
+              billingCycle === 'annual' ? 'Annual · 20% Off' : 'Monthly'
+            }) (${authed.email || authed.uid})`.slice(0, 500),
+          }),
+        });
+
+        const sqData = (await sqResp.json()) as {
+          payment?: {
+            id?: string;
+            status?: string;
+            card_details?: {
+              card?: {
+                card_brand?: string;
+                last_4?: string;
+              };
+            };
+          };
+          errors?: Array<{ detail?: string; code?: string }>;
+        };
+
+        if (!sqResp.ok || !sqData.payment?.id) {
+          const msg =
+            sqData.errors?.[0]?.detail ||
+            'Card payment was declined or could not be processed by Square.';
+          res.status(402).json({ error: msg });
+          return;
+        }
+
+        const sqBrand = sqData.payment.card_details?.card?.card_brand || '';
+        const sqLast4 = sqData.payment.card_details?.card?.last_4 || cleanLast4;
+        const formattedBrand =
+          sqBrand === 'VISA'
+            ? 'Visa'
+            : sqBrand === 'MASTERCARD'
+            ? 'Mastercard'
+            : sqBrand === 'AMERICAN_EXPRESS'
+            ? 'Amex'
+            : sqBrand === 'DISCOVER'
+            ? 'Discover'
+            : sqBrand || (isDirectCard ? 'Card' : 'Google Pay');
+
+        res.json({
+          verified: true,
+          mode: 'google_pay',
+          environment: gpayConfig.environment,
+          status: 'active',
+          subscriptionId: `sq_pay_${sqData.payment.id}`,
+          plan,
+          billingCycle,
+          extraProjects,
+          extraStopsPerRoute,
+          extraVolunteers,
+          finalMonthlyCents,
+          renewalDate,
+          paymentMethodBrand: isDirectCard ? formattedBrand : `Google Pay (${formattedBrand})`,
+          paymentMethodLast4: sqLast4,
+        });
+        return;
+      }
 
       if (finalMonthlyCents > 0 && isDirectCard) {
         if (cleanLast4.length !== 4) {
@@ -420,8 +563,6 @@ async function startServer() {
           ? `Google Pay (${networkLabel})`.slice(0, 32)
           : 'Google Pay';
 
-      const renewalDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-
       const subscriptionId =
         finalMonthlyCents > 0 ? `sub_gpay_${crypto.randomBytes(8).toString('hex')}` : '';
 
@@ -432,6 +573,7 @@ async function startServer() {
         status: finalMonthlyCents > 0 ? 'active' : 'none',
         subscriptionId,
         plan,
+        billingCycle,
         extraProjects,
         extraStopsPerRoute,
         extraVolunteers,
@@ -442,7 +584,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       console.error('Google Pay billing error:', err);
-      res.status(500).json({ error: 'Google Pay processing failed. Please try again.' });
+      res.status(500).json({ error: 'Payment processing failed. Please try again.' });
     }
   });
 
@@ -507,7 +649,7 @@ async function startServer() {
         '- Duplicating Projects & Copying Routes: Duplicate any Project (copies its settings, project contacts, and all routes/stops with fresh check-ins) from the Projects page or project header. Inside any expanded Route, click Copy to Project to duplicate that route and its stops into any other project (or the same project).',
         '- Route Building & Optimization: Create New Route, click any route card to expand it, set a Start Location (GPS or address), click Optimize from Start / Optimize Fastest, bulk edit stop times, outline Polygon or Radius zones on the map, and configure custom Check-In Fields.',
         '- Do Route & Volunteers: Assign routes to volunteer accounts; volunteers sign into Volunteer Mode to follow turn-by-turn directions and record 1-tap check-ins (Completed, Left by Door, Come Back Later, Moved, gate codes, and custom fields). All reports appear in Volunteers & Reports and History.',
-        '- Plans & Billing (Settings -> Plans & Payment): Free ($0/mo), Plus ($19/mo), Pro Plus ($39/mo), Fleet & Center ($79/mo), paid directly via Google Pay.',
+        '- Plans & Billing (Settings -> Plans & Payment): Starters ($0/mo), Small Community ($19/mo), Average Community ($39/mo), Large Community ($79/mo) with 20% off annual billing, paid via Google Pay or Card.',
         'Keep answers practical, concise, friendly, and tailored to the user’s workspace state. Never mention internal admin tools or free grants unless the user role is admin.',
         context
           ? `Current Workspace Context: Role=${context.role || 'shliach'}, Project="${context.activeProjectName || 'None'}" (${context.activeProjectType || 'General'}), Active Route="${context.activeRouteTitle || 'None'}" (${context.checkedInCount ?? 0}/${context.stopsCount ?? 0} stops checked in).`

@@ -22,6 +22,7 @@ import {
   ActivityLog,
   AnnouncementTone,
   BillingCharge,
+  BillingCycle,
   ChargeStatus,
   CheckInOutcome,
   CheckInReport,
@@ -119,6 +120,7 @@ export async function updateUserPricingDefaults(
     subscriptionMonthlyCents?: number;
     subscriptionRenewalDate?: string;
     subscriptionCanceledAt?: string;
+    billingCycle?: BillingCycle;
     paymentMethodBrand?: string;
     paymentMethodLast4?: string;
   }
@@ -157,7 +159,11 @@ export async function updateUserPricingDefaults(
     if (typeof updates.subscriptionId === 'string') {
       payload.subscriptionId = updates.subscriptionId.trim().slice(0, 128);
     }
-    if (updates.subscriptionMode === 'stripe' || updates.subscriptionMode === 'sandbox') {
+    if (
+      updates.subscriptionMode === 'google_pay' ||
+      updates.subscriptionMode === 'stripe' ||
+      updates.subscriptionMode === 'sandbox'
+    ) {
       payload.subscriptionMode = updates.subscriptionMode;
     }
     if (typeof updates.subscriptionMonthlyCents === 'number') {
@@ -171,6 +177,9 @@ export async function updateUserPricingDefaults(
     }
     if (typeof updates.subscriptionCanceledAt === 'string') {
       payload.subscriptionCanceledAt = updates.subscriptionCanceledAt.trim().slice(0, 40);
+    }
+    if (updates.billingCycle === 'monthly' || updates.billingCycle === 'annual') {
+      payload.billingCycle = updates.billingCycle;
     }
     if (typeof updates.paymentMethodBrand === 'string') {
       payload.paymentMethodBrand = updates.paymentMethodBrand.trim().slice(0, 32);
@@ -335,16 +344,16 @@ export async function saveWorkspaceSettings(
     const cleanTextOverrides: Record<string, string> = {};
     if (updates.textOverrides) {
       Object.entries(updates.textOverrides)
-        .slice(0, 80)
+        .slice(0, 450)
         .forEach(([k, v]) => {
-          const cleanVal = String(v ?? '').trim().slice(0, 400);
+          const cleanVal = String(v ?? '').trim().slice(0, 500);
           if (cleanVal) cleanTextOverrides[k.slice(0, 80)] = cleanVal;
         });
     }
     const cleanPriceOverrides: Record<string, number> = {};
     if (updates.priceOverrides) {
       Object.entries(updates.priceOverrides)
-        .slice(0, 40)
+        .slice(0, 100)
         .forEach(([k, v]) => {
           const num = Number(v);
           if (Number.isFinite(num) && num >= 0 && num <= 100000) {

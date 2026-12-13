@@ -16,6 +16,7 @@ import {
   withSetDietaryTraits,
 } from '../lib/contactTraits';
 import { AddressAutocompleteInput, SelectedAddressPayload } from './AddressAutocompleteInput';
+import { EditableText } from './AdminEditable';
 import {
   Check,
   CheckCircle2,
@@ -366,10 +367,13 @@ export function ContactsDirectoryView({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-slate-200 pb-5">
         <div>
           <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-            Contacts
+            <EditableText textKey="contacts_title" defaultText="Contacts" />
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-slate-500">
-            Keep permanent person details — <strong>Mezuzah</strong>, <strong>Tefillin</strong>, and <strong>Dietary Options</strong> — and add contacts to your <strong>Projects</strong>.
+            <EditableText
+              textKey="contacts_subtitle"
+              defaultText="Keep permanent person details — Mezuzah, Tefillin, and Dietary Options — and add contacts to your Projects."
+            />
           </p>
         </div>
 
@@ -380,7 +384,13 @@ export function ContactsDirectoryView({
             className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-teal-50 px-4 py-1.5 text-xs font-semibold text-[#005147] hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{showAddForm ? 'Hide Add Form' : 'Add Contact'}</span>
+            <span>
+              {showAddForm ? (
+                'Hide Add Form'
+              ) : (
+                <EditableText textKey="contacts_add_btn" defaultText="Add Contact" />
+              )}
+            </span>
           </button>
 
           {onLoadAshlandSample && (
@@ -409,7 +419,7 @@ export function ContactsDirectoryView({
             className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full bg-[#0D7A6B] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0A6357] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Import CSV</span>
+            <EditableText textKey="contacts_import_csv_btn" defaultText="Import CSV" />
           </button>
         </div>
       </div>
@@ -419,7 +429,7 @@ export function ContactsDirectoryView({
         <aside className="lg:col-span-3 space-y-5">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Contact Lists
+              <EditableText textKey="contacts_lists_heading" defaultText="Contact Lists" />
             </h2>
             <ul className="mt-3 space-y-1.5">
               <li>
@@ -437,7 +447,9 @@ export function ContactsDirectoryView({
                 >
                   <span className="inline-flex items-center gap-2 truncate">
                     <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">All Contacts</span>
+                    <span className="truncate">
+                      <EditableText textKey="contacts_all_list_label" defaultText="All Contacts" />
+                    </span>
                   </span>
                   <span className="font-mono tabular-nums opacity-85">{addresses.length}</span>
                 </button>
@@ -806,9 +818,14 @@ export function ContactsDirectoryView({
             {/* Contacts List with 1-Tap Mezuzah, Tefillin & Dietary Indicators */}
             {filteredAddresses.length === 0 ? (
               <div className="p-10 text-center">
-                <p className="text-sm font-medium text-slate-900">No contacts match</p>
+                <p className="text-sm font-medium text-slate-900">
+                  <EditableText textKey="contacts_empty_title" defaultText="No contacts match" />
+                </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Tap <strong>Add Contact</strong> or <strong>Import CSV</strong> above, or clear your filter.
+                  <EditableText
+                    textKey="contacts_empty_sub"
+                    defaultText="Tap Add Contact or Import CSV above, or clear your filter."
+                  />
                 </p>
               </div>
             ) : (

@@ -19,6 +19,7 @@ import {
   LatLngPoint,
   ManeuverIcon,
 } from './BuiltInDirectionsPanel';
+import { EditableText } from './AdminEditable';
 import {
   ArrowLeft,
   ArrowRight,
@@ -460,14 +461,16 @@ export function DriveModeView({
         <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-xs space-y-3">
           <ListChecks className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
           <h2 className="font-display text-base font-bold text-slate-900">{route.title}</h2>
-          <p className="text-xs text-slate-600">No stops on this route yet.</p>
+          <p className="text-xs text-slate-600">
+            <EditableText textKey="drive_empty_stops" defaultText="No stops on this route yet." />
+          </p>
           {onExit && !isVolunteerMode && (
             <button
               type="button"
               onClick={onExit}
               className="min-h-[38px] rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] cursor-pointer"
             >
-              Back to Create Route
+              <EditableText textKey="drive_back_create_btn" defaultText="Back to Create Route" />
             </button>
           )}
         </div>
@@ -499,7 +502,7 @@ export function DriveModeView({
               onClick={onExit}
               className="min-h-[34px] rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              Edit Route
+              <EditableText textKey="drive_edit_route_btn" defaultText="Edit Route" />
             </button>
           )}
         </div>
@@ -513,13 +516,17 @@ export function DriveModeView({
                 <Home className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
               <div>
-                <p className="text-xs font-bold text-slate-900">Start</p>
-                <p className="text-[11px] text-slate-500">Current GPS or Stop #1</p>
+                <p className="text-xs font-bold text-slate-900">
+                  <EditableText textKey="drive_start_label" defaultText="Start" />
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  <EditableText textKey="drive_start_sub" defaultText="Current GPS or Stop #1" />
+                </p>
               </div>
             </div>
             <div className="text-right shrink-0">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                Start Time
+                <EditableText textKey="drive_start_time_label" defaultText="Start Time" />
               </p>
               <p className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
                 {formatClockFromNow(0)}
@@ -585,7 +592,7 @@ export function DriveModeView({
                         className="min-h-[30px] inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#3955B8] hover:bg-blue-100 cursor-pointer"
                       >
                         <Navigation className="h-3 w-3" aria-hidden="true" />
-                        <span>Navigate</span>
+                        <EditableText textKey="drive_nav_btn" defaultText="Navigate" />
                       </button>
                       <button
                         type="button"
@@ -623,11 +630,13 @@ export function DriveModeView({
             onClick={() => enterDrivingAt(firstPendingIdx)}
             className="w-full min-h-[54px] bg-[#7CB342] hover:bg-[#689F38] px-4 py-3.5 text-sm font-bold uppercase tracking-wider text-white transition-colors cursor-pointer"
           >
-            {allDone
-              ? 'Review Route in Driving Mode'
-              : completedCount > 0
-              ? `Continue Driving Mode (Stop ${firstPendingIdx + 1})`
-              : 'Start Driving Mode'}
+            {allDone ? (
+              <EditableText textKey="drive_review_btn" defaultText="Review Route in Driving Mode" />
+            ) : completedCount > 0 ? (
+              `Continue Driving Mode (Stop ${firstPendingIdx + 1})`
+            ) : (
+              <EditableText textKey="drive_start_mode_btn" defaultText="Start Driving Mode" />
+            )}
           </button>
         </div>
       </div>
@@ -954,7 +963,7 @@ export function DriveModeView({
               className="min-h-[46px] inline-flex items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>Back</span>
+              <EditableText textKey="drive_back_btn" defaultText="Back" />
             </button>
             {onQuickMarkDone && !currentStop.checkedIn ? (
               <button
@@ -963,7 +972,13 @@ export function DriveModeView({
                 onClick={() => void handleQuickDone(currentStop, true)}
                 className="min-h-[46px] inline-flex items-center justify-center gap-1 rounded-xl bg-[#0D7A6B] hover:bg-[#0A6357] px-3 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
               >
-                <span>{quickBusyStopId === currentStop.id ? '...' : 'Done & Next'}</span>
+                <span>
+                  {quickBusyStopId === currentStop.id ? (
+                    '...'
+                  ) : (
+                    <EditableText textKey="drive_done_next_btn" defaultText="Done & Next" />
+                  )}
+                </span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
             ) : (
@@ -973,7 +988,7 @@ export function DriveModeView({
                 onClick={() => goToStop(currentStopIdx + 1)}
                 className="min-h-[46px] inline-flex items-center justify-center gap-1 rounded-xl bg-[#3955B8] hover:bg-[#2E4699] px-3 py-2 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
               >
-                <span>Next Person</span>
+                <EditableText textKey="drive_next_person_btn" defaultText="Next Person" />
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
             )}

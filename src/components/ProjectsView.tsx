@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Project, RoutePlan } from '../types/app';
 import { ProjectTypeLogo } from './MivtzahLogo';
+import { EditableText } from './AdminEditable';
 import {
   ChevronRight,
   Copy,
@@ -38,10 +39,13 @@ export function ProjectsView({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-slate-200 pb-5">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              Projects
+              <EditableText textKey="projects_title" defaultText="Projects" />
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-slate-500">
-              Open a project to add contacts, build or divide routes, and duplicate projects or routes.
+              <EditableText
+                textKey="projects_subtitle"
+                defaultText="Open a project to add contacts, build or divide routes, and duplicate projects or routes."
+              />
             </p>
           </div>
 
@@ -51,7 +55,7 @@ export function ProjectsView({
             className="min-h-[40px] inline-flex items-center justify-center gap-2 rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FolderPlus className="h-4 w-4" aria-hidden="true" />
-            <span>New Project</span>
+            <EditableText textKey="projects_new_btn" defaultText="New Project" />
           </button>
         </div>
 
@@ -63,10 +67,14 @@ export function ProjectsView({
             </div>
             <div className="space-y-1">
               <h2 className="font-display text-base font-bold text-slate-900">
-                No projects yet
+                <EditableText textKey="projects_empty_title" defaultText="No projects yet" />
               </h2>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Create a project (for example, Shabbos Candles, Menorahs, or Matzah) to add contacts, divide routes, and keep stops deduplicated.
+                <EditableText
+                  textKey="projects_empty_sub"
+                  defaultText="Create a project (for example, Shabbos Candles, Menorahs, or Matzah) to add contacts, divide routes, and keep stops deduplicated."
+                  multiline
+                />
               </p>
             </div>
             <button
@@ -75,7 +83,7 @@ export function ProjectsView({
               className="min-h-[40px] inline-flex items-center gap-2 rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] cursor-pointer"
             >
               <FolderPlus className="h-4 w-4" aria-hidden="true" />
-              <span>Create First Project</span>
+              <EditableText textKey="projects_create_first_btn" defaultText="Create First Project" />
             </button>
           </div>
         ) : (
@@ -164,7 +172,7 @@ export function ProjectsView({
                     <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2.5">
                       <div>
                         <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                          Contacts
+                          <EditableText textKey="projects_metric_contacts" defaultText="Contacts" />
                         </p>
                         <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums">
                           {contactCount}
@@ -172,7 +180,7 @@ export function ProjectsView({
                       </div>
                       <div>
                         <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                          Routes
+                          <EditableText textKey="projects_metric_routes" defaultText="Routes" />
                         </p>
                         <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums">
                           {projRoutes.length}
@@ -180,7 +188,7 @@ export function ProjectsView({
                       </div>
                       <div>
                         <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                          Stops
+                          <EditableText textKey="projects_metric_stops" defaultText="Stops" />
                         </p>
                         <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums">
                           {doneStops}/{totalStops}
@@ -192,7 +200,9 @@ export function ProjectsView({
                     {totalStops > 0 && (
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-slate-500">Progress</span>
+                          <span className="text-slate-500">
+                            <EditableText textKey="projects_metric_progress" defaultText="Progress" />
+                          </span>
                           <span className="font-mono font-semibold text-[#0D7A6B] tabular-nums">
                             {pct}%
                           </span>

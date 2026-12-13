@@ -25,6 +25,7 @@
         "subscriptionMonthlyCents": { "type": "number" },
         "subscriptionRenewalDate": { "type": "string", "maxLength": 40 },
         "subscriptionCanceledAt": { "type": "string", "maxLength": 40 },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
         "paymentMethodBrand": { "type": "string", "maxLength": 32 },
         "paymentMethodLast4": { "type": "string", "maxLength": 4 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -59,6 +60,8 @@
         "announcementTone": { "type": "string", "enum": ["info", "success", "warning"] },
         "textOverrides": { "type": "object" },
         "priceOverrides": { "type": "object" },
+        "planOverrides": { "type": "object" },
+        "itemDiscounts": { "type": "object" },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

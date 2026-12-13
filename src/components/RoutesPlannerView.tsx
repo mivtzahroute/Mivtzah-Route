@@ -589,7 +589,7 @@ export function RoutesPlannerView({
                   className="min-h-[32px] inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Play className="h-3 w-3" aria-hidden="true" />
-                  <span>Do Route</span>
+                  <EditableText textKey="planner_do_route_btn" defaultText="Do Route" />
                 </button>
               )}
 
@@ -846,37 +846,49 @@ export function RoutesPlannerView({
           {/* Clean KPI Strip */}
           <div className="grid grid-cols-3 gap-1.5">
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5">
-              <p className="text-[10px] font-medium text-emerald-700">Stops Complete</p>
+              <p className="text-[10px] font-medium text-emerald-700">
+                <EditableText textKey="planner_kpi_stops_complete" defaultText="Stops Complete" />
+              </p>
               <p className="font-mono text-xs font-bold text-emerald-900 tabular-nums">
                 {route.checkedInCount}/{route.stopsCount}
               </p>
             </div>
             <div className="rounded-lg border border-teal-200 bg-teal-50/60 px-2.5 py-1.5">
-              <p className="text-[10px] font-medium text-teal-800">Length to End</p>
+              <p className="text-[10px] font-medium text-teal-800">
+                <EditableText textKey="planner_kpi_length_end" defaultText="Length to End" />
+              </p>
               <p className="font-mono text-xs font-bold text-slate-900 tabular-nums">
                 {formatDuration(remainingSecondsToEnd)}
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
-              <p className="text-[10px] font-medium text-slate-500">Est. Finish</p>
+              <p className="text-[10px] font-medium text-slate-500">
+                <EditableText textKey="planner_kpi_est_finish" defaultText="Est. Finish" />
+              </p>
               <p className="font-mono text-xs font-bold text-slate-900 tabular-nums">
                 {estimatedFinishClock}
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
-              <p className="text-[10px] font-medium text-slate-500">Drive</p>
+              <p className="text-[10px] font-medium text-slate-500">
+                <EditableText textKey="planner_kpi_drive" defaultText="Drive" />
+              </p>
               <p className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
                 {formatDuration(route.durationSeconds)}
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
-              <p className="text-[10px] font-medium text-slate-500">Stop Time</p>
+              <p className="text-[10px] font-medium text-slate-500">
+                <EditableText textKey="planner_kpi_stop_time" defaultText="Stop Time" />
+              </p>
               <p className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
                 {formatDuration(totalServiceSeconds)}
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
-              <p className="text-[10px] font-medium text-slate-500">Distance</p>
+              <p className="text-[10px] font-medium text-slate-500">
+                <EditableText textKey="planner_kpi_distance" defaultText="Distance" />
+              </p>
               <p className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
                 {distanceMiles.toFixed(1)} mi
               </p>
@@ -955,7 +967,7 @@ export function RoutesPlannerView({
           <div className="flex items-center gap-2">
             <RouteIcon className="h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
             <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-              Stops ({stops.length})
+              <EditableText textKey="planner_stops_heading" defaultText="Stops" /> ({stops.length})
             </h2>
           </div>
 
@@ -968,7 +980,7 @@ export function RoutesPlannerView({
                 className="min-h-[30px] inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
                 <Split className="h-3 w-3 text-[#0D7A6B]" aria-hidden="true" />
-                <span>Auto-Divide</span>
+                <EditableText textKey="planner_autodivide_btn" defaultText="Auto-Divide" />
               </button>
               <button
                 type="button"
@@ -982,7 +994,19 @@ export function RoutesPlannerView({
                 className="min-h-[30px] inline-flex items-center gap-1 rounded-full bg-[#0D7A6B] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0A6357] disabled:opacity-40 cursor-pointer"
               >
                 <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
-                <span>{startLocation ? 'Optimize from Start' : 'Optimize Fastest'}</span>
+                <span>
+                  {startLocation ? (
+                    <EditableText
+                      textKey="planner_optimize_start_btn"
+                      defaultText="Optimize from Start"
+                    />
+                  ) : (
+                    <EditableText
+                      textKey="planner_optimize_fastest_btn"
+                      defaultText="Optimize Fastest"
+                    />
+                  )}
+                </span>
               </button>
             </div>
           )}
@@ -1321,7 +1345,7 @@ export function RoutesPlannerView({
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D7A6B] hover:text-[#005147] cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>All Projects</span>
+              <EditableText textKey="planner_all_projects_btn" defaultText="All Projects" />
             </button>
           )}
 
@@ -1353,7 +1377,13 @@ export function RoutesPlannerView({
                   className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full bg-[#0D7A6B] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0A6357] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{showNewRouteForm ? 'Close' : 'New Route'}</span>
+                  <span>
+                    {showNewRouteForm ? (
+                      'Close'
+                    ) : (
+                      <EditableText textKey="planner_new_route_btn" defaultText="New Route" />
+                    )}
+                  </span>
                 </button>
               ) : (
                 <button
@@ -1368,7 +1398,7 @@ export function RoutesPlannerView({
                   className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full bg-[#0D7A6B] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0A6357] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Add Contacts</span>
+                  <EditableText textKey="planner_add_contacts_btn" defaultText="Add Contacts" />
                 </button>
               )
             )}
@@ -1398,7 +1428,16 @@ export function RoutesPlannerView({
                     className="inline-flex items-center gap-1 font-medium text-[#0D7A6B] hover:underline disabled:opacity-50 cursor-pointer"
                   >
                     <Copy className="h-3 w-3" aria-hidden="true" />
-                    <span>{duplicatingProject ? 'Duplicating...' : 'Duplicate Project'}</span>
+                    <span>
+                      {duplicatingProject ? (
+                        'Duplicating...'
+                      ) : (
+                        <EditableText
+                          textKey="planner_duplicate_proj_btn"
+                          defaultText="Duplicate Project"
+                        />
+                      )}
+                    </span>
                   </button>
                 )}
                 <button
@@ -1406,7 +1445,7 @@ export function RoutesPlannerView({
                   onClick={() => onOpenProjectModal('edit_type')}
                   className="text-slate-500 hover:text-slate-900 cursor-pointer"
                 >
-                  Edit Project
+                  <EditableText textKey="planner_edit_proj_btn" defaultText="Edit Project" />
                 </button>
               </div>
             )}
@@ -1425,7 +1464,9 @@ export function RoutesPlannerView({
                 }`}
               >
                 <RouteIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Routes ({routes.length})</span>
+                <span>
+                  <EditableText textKey="planner_tab_routes" defaultText="Routes" /> ({routes.length})
+                </span>
               </button>
               <button
                 type="button"
@@ -1437,7 +1478,13 @@ export function RoutesPlannerView({
                 }`}
               >
                 <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Project Contacts ({projectContacts.length})</span>
+                <span>
+                  <EditableText
+                    textKey="planner_tab_contacts"
+                    defaultText="Project Contacts"
+                  />{' '}
+                  ({projectContacts.length})
+                </span>
               </button>
             </div>
           )}
@@ -1500,9 +1547,17 @@ export function RoutesPlannerView({
                   <RouteIcon className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="space-y-1">
-                  <p className="text-sm font-bold text-slate-900">No routes in this project yet</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    <EditableText
+                      textKey="planner_empty_routes_title"
+                      defaultText="No routes in this project yet"
+                    />
+                  </p>
                   <p className="text-xs text-slate-500">
-                    Create a route or add contacts in <strong>Project Contacts</strong> and Auto-Divide them into routes.
+                    <EditableText
+                      textKey="planner_empty_routes_sub"
+                      defaultText="Create a route or add contacts in Project Contacts and Auto-Divide them into routes."
+                    />
                   </p>
                 </div>
                 {!isVolunteerMode && activeProject && (
@@ -1795,9 +1850,18 @@ export function RoutesPlannerView({
                     <UserPlus className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div className="space-y-1">
-                    <p className="text-sm font-bold text-slate-900">No contacts in this project yet</p>
+                    <p className="text-sm font-bold text-slate-900">
+                      <EditableText
+                        textKey="planner_empty_contacts_title"
+                        defaultText="No contacts in this project yet"
+                      />
+                    </p>
                     <p className="text-xs text-slate-500">
-                      Add contacts from your directory (with filters like Exclude Gluten-Free or Exclude Has Tefillin), then add or divide them into routes.
+                      <EditableText
+                        textKey="planner_empty_contacts_sub"
+                        defaultText="Add contacts from your directory (with filters like Exclude Gluten-Free or Exclude Has Tefillin), then add or divide them into routes."
+                        multiline
+                      />
                     </p>
                   </div>
                   <button

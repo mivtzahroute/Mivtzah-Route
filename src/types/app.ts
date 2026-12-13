@@ -59,6 +59,7 @@ export const SCHEMA_LIMITS = {
 } as const;
 
 export type SubscriptionStatus = 'none' | 'active' | 'canceled';
+export type BillingCycle = 'monthly' | 'annual';
 
 export interface UserProfile {
   uid: string;
@@ -81,6 +82,7 @@ export interface UserProfile {
   subscriptionMonthlyCents?: number;
   subscriptionRenewalDate?: string;
   subscriptionCanceledAt?: string;
+  billingCycle?: BillingCycle;
   paymentMethodBrand?: string;
   paymentMethodLast4?: string;
   createdAt?: unknown;
@@ -363,7 +365,7 @@ export interface PricingTier {
 export const PRICING_TIERS: PricingTier[] = [
   {
     id: 'starter',
-    name: 'Free',
+    name: 'Starters',
     tagline: 'Starter Outreach',
     audience: 'For solo volunteers & small local runs',
     monthlyPriceUsd: 0,
@@ -385,7 +387,7 @@ export const PRICING_TIERS: PricingTier[] = [
   },
   {
     id: 'growth',
-    name: 'Plus',
+    name: 'Small Community',
     tagline: 'Team Dispatch',
     audience: 'For active community teams & holiday drives',
     monthlyPriceUsd: 19,
@@ -407,7 +409,7 @@ export const PRICING_TIERS: PricingTier[] = [
   },
   {
     id: 'pro_plus',
-    name: 'Pro Plus',
+    name: 'Average Community',
     tagline: 'Regional Scale',
     audience: 'For busy centers & multi-neighborhood routes',
     monthlyPriceUsd: 39,
@@ -429,7 +431,7 @@ export const PRICING_TIERS: PricingTier[] = [
   },
   {
     id: 'enterprise',
-    name: 'Fleet & Center',
+    name: 'Large Community',
     tagline: 'Unlimited Everything',
     audience: 'For regional fleets & full-scale centers',
     monthlyPriceUsd: 79,

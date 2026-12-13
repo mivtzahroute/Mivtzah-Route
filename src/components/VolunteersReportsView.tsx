@@ -11,6 +11,7 @@ import {
   VehicleType,
   Volunteer,
 } from '../types/app';
+import { EditableText } from './AdminEditable';
 import {
   AlertTriangle,
   Download,
@@ -274,12 +275,30 @@ export function VolunteersReportsView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-slate-200 pb-6">
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900">
-            {isVolunteerMode ? 'My Check-Ins & Route History' : 'Volunteers, Reports & History'}
+            {isVolunteerMode ? (
+              <EditableText
+                textKey="volunteers_title_vol"
+                defaultText="My Check-Ins & Route History"
+              />
+            ) : (
+              <EditableText
+                textKey="volunteers_title_admin"
+                defaultText="Volunteers, Reports & History"
+              />
+            )}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            {isVolunteerMode
-              ? 'Review your check-in history, gate codes, and completed stops.'
-              : 'Manage volunteers, view full workspace & check-in history, edit entries, and export CSV reports.'}
+            {isVolunteerMode ? (
+              <EditableText
+                textKey="volunteers_sub_vol"
+                defaultText="Review your check-in history, gate codes, and completed stops."
+              />
+            ) : (
+              <EditableText
+                textKey="volunteers_sub_admin"
+                defaultText="Manage volunteers, view full workspace & check-in history, edit entries, and export CSV reports."
+              />
+            )}
           </p>
         </div>
 
@@ -290,7 +309,7 @@ export function VolunteersReportsView({
           className="min-h-[40px] inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-900 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Export CSV Report</span>
+          <EditableText textKey="volunteers_export_btn" defaultText="Export CSV Report" />
         </button>
       </div>
 
@@ -302,10 +321,17 @@ export function VolunteersReportsView({
               <AlertTriangle className="mt-0.5 h-5 w-5 text-red-700 shrink-0" aria-hidden="true" />
               <div>
                 <h2 className="text-sm font-semibold text-red-950">
-                  Moved Address Notifications ({movedReports.length})
+                  <EditableText
+                    textKey="volunteers_moved_title"
+                    defaultText="Moved Address Notifications"
+                  />{' '}
+                  ({movedReports.length})
                 </h2>
                 <p className="mt-0.5 text-xs text-red-800">
-                  Field check-ins flagged the following contacts as moved or no longer at the address. Review and update your contact directory.
+                  <EditableText
+                    textKey="volunteers_moved_sub"
+                    defaultText="Field check-ins flagged the following contacts as moved or no longer at the address. Review and update your contact directory."
+                  />
                 </p>
               </div>
             </div>
@@ -337,25 +363,33 @@ export function VolunteersReportsView({
       {/* KPI Metrics Row */}
       <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <dt className="text-xs text-slate-500">Routes Tracked</dt>
+          <dt className="text-xs text-slate-500">
+            <EditableText textKey="volunteers_kpi_routes" defaultText="Routes Tracked" />
+          </dt>
           <dd className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
             {summaryStats.routeCount}
           </dd>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <dt className="text-xs text-slate-500">Stops Checked In</dt>
+          <dt className="text-xs text-slate-500">
+            <EditableText textKey="volunteers_kpi_stops" defaultText="Stops Checked In" />
+          </dt>
           <dd className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
             {summaryStats.checkedStops} / {summaryStats.totalStops}
           </dd>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <dt className="text-xs text-slate-500">Completion Rate</dt>
+          <dt className="text-xs text-slate-500">
+            <EditableText textKey="volunteers_kpi_completion" defaultText="Completion Rate" />
+          </dt>
           <dd className="mt-1.5 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">
             {summaryStats.completionPct}%
           </dd>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <dt className="text-xs text-slate-500">Total Route Mileage</dt>
+          <dt className="text-xs text-slate-500">
+            <EditableText textKey="volunteers_kpi_mileage" defaultText="Total Route Mileage" />
+          </dt>
           <dd className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
             {summaryStats.totalMiles.toFixed(1)} mi
           </dd>
@@ -366,7 +400,10 @@ export function VolunteersReportsView({
       {personStatusBreakdown.length > 0 && (
         <section className="rounded-lg border border-slate-200 bg-white p-5">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
-            What Happened by Person Status
+            <EditableText
+              textKey="volunteers_status_breakdown_title"
+              defaultText="What Happened by Person Status"
+            />
           </h2>
           <div className="flex flex-wrap gap-6 text-xs">
             {personStatusBreakdown.map(([statusLabel, count]) => (
@@ -387,10 +424,14 @@ export function VolunteersReportsView({
         >
           <div className="lg:col-span-4 rounded-lg border border-slate-200 bg-white p-6">
             <h2 id="volunteers-heading" className="text-base font-semibold text-slate-900">
-              Add Volunteer Account
+              <EditableText textKey="volunteers_add_heading" defaultText="Add Volunteer Account" />
             </h2>
             <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-              When a volunteer signs in with their email under the Volunteer portal, they automatically see routes assigned to them.
+              <EditableText
+                textKey="volunteers_add_sub"
+                defaultText="When a volunteer signs in with their email under the Volunteer portal, they automatically see routes assigned to them."
+                multiline
+              />
             </p>
             <form onSubmit={handleAddVolunteer} className="mt-5 space-y-3.5">
               <div>
@@ -453,7 +494,9 @@ export function VolunteersReportsView({
 
           <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden">
             <div className="border-b border-slate-200 bg-slate-50 px-5 py-3.5 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">Volunteer Roster</h3>
+              <h3 className="text-sm font-semibold text-slate-900">
+                <EditableText textKey="volunteers_roster_heading" defaultText="Volunteer Roster" />
+              </h3>
               <span className="font-mono text-xs text-slate-500 tabular-nums">
                 {volunteers.length} registered
               </span>
@@ -603,7 +646,10 @@ export function VolunteersReportsView({
           <div className="flex items-center gap-2">
             <UserCheck className="h-4 w-4 text-slate-700" aria-hidden="true" />
             <h2 id="reports-heading" className="text-sm font-semibold text-slate-900">
-              Stop Check-In &amp; Person Status History
+              <EditableText
+                textKey="volunteers_checkin_history_heading"
+                defaultText="Stop Check-In & Person Status History"
+              />
             </h2>
           </div>
 
@@ -847,7 +893,11 @@ export function VolunteersReportsView({
             <div className="flex items-center gap-2">
               <History className="h-4 w-4 text-indigo-700" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-slate-900">
-                Workspace Activity History ({filteredLogs.length})
+                <EditableText
+                  textKey="volunteers_activity_heading"
+                  defaultText="Workspace Activity History"
+                />{' '}
+                ({filteredLogs.length})
               </h2>
             </div>
             <select

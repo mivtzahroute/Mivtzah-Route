@@ -59,7 +59,7 @@ service cloud.firestore {
           'accountCheckInFields',
           'subscriptionStatus', 'subscriptionId', 'subscriptionMode',
           'subscriptionMonthlyCents', 'subscriptionRenewalDate', 'subscriptionCanceledAt',
-          'paymentMethodBrand', 'paymentMethodLast4',
+          'billingCycle', 'paymentMethodBrand', 'paymentMethodLast4',
           'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -87,6 +87,7 @@ service cloud.firestore {
         (!('subscriptionCanceledAt' in data) || (data.subscriptionCanceledAt is string && data.subscriptionCanceledAt.size() <= 40)) &&
         (!('paymentMethodBrand' in data) || (data.paymentMethodBrand is string && data.paymentMethodBrand.size() <= 32)) &&
         (!('paymentMethodLast4' in data) || (data.paymentMethodLast4 is string && data.paymentMethodLast4.size() <= 4)) &&
+        (!('billingCycle' in data) || data.billingCycle in ['monthly', 'annual']) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -120,8 +121,8 @@ service cloud.firestore {
         (!('announcementEnabled' in data) || data.announcementEnabled is bool) &&
         (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 280)) &&
         (!('announcementTone' in data) || data.announcementTone in ['info', 'success', 'warning']) &&
-        (!('textOverrides' in data) || (data.textOverrides is map && data.textOverrides.size() <= 80)) &&
-        (!('priceOverrides' in data) || (data.priceOverrides is map && data.priceOverrides.size() <= 40)) &&
+        (!('textOverrides' in data) || (data.textOverrides is map && data.textOverrides.size() <= 450)) &&
+        (!('priceOverrides' in data) || (data.priceOverrides is map && data.priceOverrides.size() <= 100)) &&
         (!('planOverrides' in data) || (data.planOverrides is map && data.planOverrides.size() <= 10)) &&
         (!('itemDiscounts' in data) || (data.itemDiscounts is map && data.itemDiscounts.size() <= 30)) &&
         data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
@@ -467,7 +468,7 @@ service cloud.firestore {
               'accountCheckInFields',
               'subscriptionStatus', 'subscriptionId', 'subscriptionMode',
               'subscriptionMonthlyCents', 'subscriptionRenewalDate', 'subscriptionCanceledAt',
-              'paymentMethodBrand', 'paymentMethodLast4',
+              'billingCycle', 'paymentMethodBrand', 'paymentMethodLast4',
               'updatedAt'
             ])
           )

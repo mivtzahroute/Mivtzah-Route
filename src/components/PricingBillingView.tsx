@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   applyItemDiscountUsd,
+  BillingCycle,
   calculateAddonMonthlyUsd,
   getPlanLimits,
   getResolvedPricingTiers,
@@ -23,7 +24,12 @@ import {
   GooglePayRuntimeConfig,
   waitForGooglePaySdk,
 } from '../lib/googlePay';
-import { EditableText, useAdminEdit } from './AdminEditable';
+import {
+  SquareCardInstance,
+  SquareRuntimeConfig,
+  waitForSquareSdk,
+} from '../lib/squarePay';
+import { EditablePrice, EditableText, useAdminEdit } from './AdminEditable';
 import {
   AlertTriangle,
   Check,
@@ -37,6 +43,7 @@ import {
 
 export interface PricingDefaultsUpdatePayload {
   plan: PlanTier;
+  billingCycle?: BillingCycle;
   baseFeeCents: number;
   ratePerMileCents: number;
   ratePerStopCents: number;
@@ -175,9 +182,12 @@ export function PricingBillingView({
   onValidatePromoCode,
   onRedeemPromoCode,
 }: PricingBillingViewProps) {
-  const { getPrice } = useAdminEdit();
+  const { isAdmin, editMode, getPrice } = useAdminEdit();
 
   const [selectedPlan, setSelectedPlan] = useState<PlanTier>(profile?.plan ?? 'starter');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>(
+    profile?.billingCycle === 'annual' ? 'annual' : 'monthly'
+  );
   const [extraProjects, setExtraProjects] = useState<number>(profile?.extraProjects ?? 0);
   const [extraStopsPerRoute, setExtraStopsPerRoute] = useState<number>(
     profile?.extraStopsPerRoute ?? 0
@@ -195,6 +205,10 @@ export function PricingBillingView({
     gateway: 'example',
     gatewayMerchantId: 'exampleGatewayMerchantId',
   });
+  const [squareConfig, setSquareConfig] = useState<SquareRuntimeConfig>({
+    configured: false,
+    environment: 'sandbox',
+  });
 
   // Google Pay & Card checkout modal state
   const [checkoutModalPlan, setCheckoutModalPlan] = useState<PlanTier | null>(null);
@@ -203,7 +217,12 @@ export function PricingBillingView({
   const [payingNow, setPayingNow] = useState(false);
   const gpayButtonHostRef = useRef<HTMLDivElement | null>(null);
 
-  // Direct card input state
+  // Square Web Payments state (used automatically when SQUARE_* Secrets are set)
+  const squareCardRef = useRef<SquareCardInstance | null>(null);
+  const [squareCardState, setSquareCardState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [squareGpayReady, setSquareGpayReady] = useState(false);
+
+  // Direct card input state (used when Square Secrets are not configured yet)
   const [cardholderName, setCardholderName] = useState('');
   const [cardNumberInput, setCardNumberInput] = useState('');
   const [cardExpiryInput, setCardExpiryInput] = useState('');
@@ -216,20 +235,38 @@ export function PricingBillingView({
 
   useEffect(() => {
     setSelectedPlan(profile?.plan ?? 'starter');
+    setBillingCycle(profile?.billingCycle === 'annual' ? 'annual' : 'monthly');
     setExtraProjects(profile?.extraProjects ?? 0);
     setExtraStopsPerRoute(profile?.extraStopsPerRoute ?? 0);
     setExtraVolunteers(profile?.extraVolunteers ?? 0);
-  }, [profile?.plan, profile?.extraProjects, profile?.extraStopsPerRoute, profile?.extraVolunteers]);
+  }, [
+    profile?.plan,
+    profile?.billingCycle,
+    profile?.extraProjects,
+    profile?.extraStopsPerRoute,
+    profile?.extraVolunteers,
+  ]);
 
   useEffect(() => {
     let active = true;
     fetch('/api/billing/status')
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { googlePay?: GooglePayRuntimeConfig } | null) => {
-        if (active && data?.googlePay) {
-          setGooglePayConfig(data.googlePay);
+      .then(
+        (
+          data: {
+            googlePay?: GooglePayRuntimeConfig;
+            square?: SquareRuntimeConfig;
+          } | null
+        ) => {
+          if (!active || !data) return;
+          if (data.googlePay) {
+            setGooglePayConfig(data.googlePay);
+          }
+          if (data.square) {
+            setSquareConfig(data.square);
+          }
         }
-      })
+      )
       .catch(() => {});
     return () => {
       active = false;
@@ -261,11 +298,17 @@ export function PricingBillingView({
   const currentProfileTierObj =
     resolvedTiers.find((t) => t.id === (profile?.plan ?? 'starter')) ?? resolvedTiers[0];
 
-  // Calculate plan + add-on pricing including per-item discounts.
-  // Note: For Admin preview/testing (`isAdminView`), show real catalog prices so Admin can test Google Pay!
-  function computeMonthlyCentsForPlan(planId: PlanTier, ignoreAdminComp = false) {
+  // Calculate plan + add-on pricing including per-item discounts & 20% off annual billing.
+  // Note: For Admin preview/testing (`isAdminView`), show real catalog prices so Admin can test payments.
+  function computeMonthlyCentsForPlan(
+    planId: PlanTier,
+    ignoreAdminComp = false,
+    cycleOverride?: BillingCycle
+  ) {
     const tierObj = resolvedTiers.find((t) => t.id === planId) ?? resolvedTiers[0];
     const treatAsComped = Boolean(profile?.compedAccess) && !ignoreAdminComp && !isAdminView;
+    const effectiveCycle: BillingCycle = cycleOverride ?? billingCycle;
+    const isAnnual = effectiveCycle === 'annual';
 
     const planKey = `tier_price_${tierObj.id}`;
     const rawPlanBaseUsd = treatAsComped
@@ -315,16 +358,28 @@ export function PricingBillingView({
           100
       ) / 100;
 
-    const subtotalCents = Math.round((baseUsd + addonsUsd) * 100);
-    const finalCents = Math.max(0, subtotalCents);
+    const monthlySubtotalCents = Math.round((baseUsd + addonsUsd) * 100);
+    const annualFullCents = monthlySubtotalCents * 12;
+    const annualDiscountedCents = Math.round(monthlySubtotalCents * 12 * 0.8);
+    const annualSavingsUsd = isAnnual
+      ? Math.round(((annualFullCents - annualDiscountedCents) / 100) * 100) / 100
+      : 0;
+    const monthlyEquivalentUsd = Math.round((baseUsd + addonsUsd) * (isAnnual ? 0.8 : 1) * 100) / 100;
+    const finalCents = Math.max(0, isAnnual ? annualDiscountedCents : monthlySubtotalCents);
 
     return {
       tierObj,
+      billingCycle: effectiveCycle,
+      isAnnual,
       baseUsd,
       originalPlanUsd: planItemDisc.originalUsd,
       addonsUsd,
       itemDiscountSavingsUsd,
-      rawCents: subtotalCents,
+      monthlySubtotalCents,
+      monthlyEquivalentUsd,
+      annualFullUsd: Math.round((annualFullCents / 100) * 100) / 100,
+      annualSavingsUsd,
+      rawCents: monthlySubtotalCents,
       discountCents: 0,
       finalCents,
     };
@@ -343,6 +398,7 @@ export function PricingBillingView({
   const canCancelSubscription =
     hasActivePaidSubscription || profile?.subscriptionStatus === 'active';
 
+  const currentPaidBillingUnit = profile?.billingCycle === 'annual' ? '/yr' : '/mo';
   const currentPaidMonthlyCents =
     typeof profile?.subscriptionMonthlyCents === 'number' && profile.subscriptionMonthlyCents > 0
       ? profile.subscriptionMonthlyCents
@@ -361,6 +417,7 @@ export function PricingBillingView({
               getPrice,
               itemDiscounts
             )) *
+            (profile?.billingCycle === 'annual' ? 12 * 0.8 : 1) *
             100
         );
 
@@ -375,6 +432,7 @@ export function PricingBillingView({
 
       await onSavePricingDefaults({
         plan: planToSave,
+        billingCycle: 'monthly',
         baseFeeCents: 0,
         ratePerMileCents: 0,
         ratePerStopCents: 0,
@@ -400,6 +458,7 @@ export function PricingBillingView({
     async (params: {
       planToPay: PlanTier;
       paymentToken?: string;
+      squareNonce?: string;
       paymentMethodType?: 'google_pay' | 'card';
       cardNetwork?: string;
       cardDetails?: string;
@@ -423,10 +482,12 @@ export function PricingBillingView({
           },
           body: JSON.stringify({
             plan: params.planToPay,
+            billingCycle,
             extraProjects,
             extraStopsPerRoute,
             extraVolunteers,
             paymentToken: params.paymentToken,
+            squareNonce: params.squareNonce,
             paymentMethodType: params.paymentMethodType,
             cardNetwork: params.cardNetwork,
             cardDetails: params.cardDetails,
@@ -439,18 +500,21 @@ export function PricingBillingView({
           verified?: boolean;
           subscriptionId?: string;
           renewalDate?: string;
+          billingCycle?: BillingCycle;
           finalMonthlyCents?: number;
           paymentMethodBrand?: string;
           paymentMethodLast4?: string;
         };
 
         if (!resp.ok || !data.verified) {
-          setGpayError(data.error || 'Google Pay payment could not be completed.');
+          setGpayError(data.error || 'Payment could not be completed.');
           return;
         }
 
+        const effectiveCycle: BillingCycle = data.billingCycle === 'annual' ? 'annual' : billingCycle;
         await onSavePricingDefaults({
           plan: params.planToPay,
+          billingCycle: effectiveCycle,
           baseFeeCents: 0,
           ratePerMileCents: 0,
           ratePerStopCents: 0,
@@ -465,26 +529,37 @@ export function PricingBillingView({
           subscriptionMonthlyCents: data.finalMonthlyCents ?? calc.finalCents,
           subscriptionRenewalDate: data.renewalDate || '',
           subscriptionCanceledAt: '',
-          paymentMethodBrand: data.paymentMethodBrand || 'Google Pay',
+          paymentMethodBrand:
+            data.paymentMethodBrand ||
+            (params.paymentMethodType === 'card' ? 'Card' : 'Google Pay'),
           paymentMethodLast4: data.paymentMethodLast4 || '',
         });
 
         const paidAmount = ((data.finalMonthlyCents ?? calc.finalCents) / 100).toFixed(2);
+        const cycleUnit = effectiveCycle === 'annual' ? '/yr' : '/mo';
+        const fallbackLabel = params.paymentMethodType === 'card' ? 'Card' : 'Google Pay';
         const brandDesc = data.paymentMethodLast4
-          ? `${data.paymentMethodBrand || 'Google Pay'} •••• ${data.paymentMethodLast4}`
-          : data.paymentMethodBrand || 'Google Pay';
+          ? `${data.paymentMethodBrand || fallbackLabel} •••• ${data.paymentMethodLast4}`
+          : data.paymentMethodBrand || fallbackLabel;
 
         setCheckoutModalPlan(null);
         setSaveMessage(
-          `Google Pay payment successful ($${paidAmount}/mo via ${brandDesc}). Your ${calc.tierObj.name} subscription is now active!`
+          `${
+            params.paymentMethodType === 'card' ? 'Card' : 'Google Pay'
+          } payment successful ($${paidAmount}${cycleUnit} via ${brandDesc}). Your ${calc.tierObj.name} subscription is now active!`
         );
-      } catch {
-        setGpayError('Network error processing Google Pay payment. Please try again.');
+      } catch (err: unknown) {
+        setGpayError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to complete payment right now. Please try again.'
+        );
       } finally {
         setPayingNow(false);
       }
     },
     [
+      billingCycle,
       extraProjects,
       extraStopsPerRoute,
       extraVolunteers,
@@ -511,7 +586,9 @@ export function PricingBillingView({
       const request = buildGooglePayPaymentDataRequest({
         config: googlePayConfig,
         amountUsdString: (modalPricing.finalCents / 100).toFixed(2),
-        label: `Mivtzah Routes — ${modalPricing.tierObj.name} Plan`,
+        label: `Mivtzah Routes — ${modalPricing.tierObj.name} Plan (${
+          modalPricing.isAnnual ? 'Annual · 20% Off' : 'Monthly'
+        })`,
       });
       const paymentData = await client.loadPaymentData(request);
       const token = paymentData.paymentMethodData?.tokenizationData?.token || '';
@@ -533,15 +610,135 @@ export function PricingBillingView({
       } else {
         setGpayReadyState('unavailable');
         setGpayError(
-          'Google Pay wallet sheet could not open inside this embedded frame. Use Google Pay (Test Mode) below.'
+          'Google Pay wallet sheet could not open inside this embedded frame. Use Google Pay (Test Mode) or pay by card below.'
         );
       }
       setPayingNow(false);
     }
   }, [checkoutModalPlan, modalPricing, googlePayConfig, submitGooglePayOrder]);
 
+  // Mount Square Web Payments SDK Card & Google Pay when Square is configured
   useEffect(() => {
-    if (!checkoutModalPlan) return;
+    if (!checkoutModalPlan || !squareConfig.configured || !squareConfig.applicationId || !squareConfig.locationId) {
+      setSquareCardState('idle');
+      setSquareGpayReady(false);
+      return;
+    }
+
+    let active = true;
+    setSquareCardState('loading');
+    setSquareGpayReady(false);
+    setGpayError(null);
+
+    const amountUsd = modalPricing ? (modalPricing.finalCents / 100).toFixed(2) : '0.00';
+
+    void (async () => {
+      const loaded = await waitForSquareSdk(squareConfig.environment);
+      if (!active) return;
+      if (!loaded || !window.Square?.payments) {
+        setSquareCardState('error');
+        setGpayError('Could not load Square secure card fields.');
+        return;
+      }
+
+      try {
+        const payments = window.Square.payments(
+          squareConfig.applicationId!,
+          squareConfig.locationId!
+        );
+
+        const card = await payments.card();
+        if (!active) {
+          await card.destroy?.().catch(() => {});
+          return;
+        }
+        const cardHost = document.getElementById('square-card-container');
+        if (cardHost) {
+          cardHost.innerHTML = '';
+          await card.attach('#square-card-container');
+          squareCardRef.current = card;
+          setSquareCardState('ready');
+        }
+
+        try {
+          const payReq = payments.paymentRequest({
+            countryCode: 'US',
+            currencyCode: 'USD',
+            total: {
+              amount: amountUsd,
+              label: `Mivtzah Routes — ${modalPricing?.tierObj.name || 'Subscription'}`,
+            },
+          });
+          const gpay = await payments.googlePay(payReq);
+          if (!active) {
+            await gpay.destroy?.().catch(() => {});
+            return;
+          }
+          const gpayHost = document.getElementById('square-google-pay-container');
+          if (gpayHost) {
+            gpayHost.innerHTML = '';
+            await gpay.attach('#square-google-pay-container', {
+              buttonColor: 'black',
+              buttonType: 'pay',
+              buttonSizeMode: 'fill',
+            });
+            gpayHost.onclick = async () => {
+              if (!checkoutModalPlan) return;
+              setPayingNow(true);
+              setGpayError(null);
+              try {
+                const tokenResult = await gpay.tokenize();
+                if (tokenResult.status !== 'OK' || !tokenResult.token) {
+                  setGpayError(
+                    tokenResult.errors?.[0]?.message || 'Google Pay authorization canceled.'
+                  );
+                  setPayingNow(false);
+                  return;
+                }
+                await submitGooglePayOrder({
+                  planToPay: checkoutModalPlan,
+                  squareNonce: tokenResult.token,
+                  paymentMethodType: 'google_pay',
+                  cardNetwork: tokenResult.details?.card?.brand,
+                  cardDetails: tokenResult.details?.card?.last4,
+                });
+              } catch {
+                setGpayError('Google Pay could not complete. Try card payment below.');
+                setPayingNow(false);
+              }
+            };
+            setSquareGpayReady(true);
+          }
+        } catch {
+          if (active) setSquareGpayReady(false);
+        }
+      } catch {
+        if (active) {
+          setSquareCardState('error');
+          setGpayError('Unable to initialize Square payment fields.');
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      void squareCardRef.current?.destroy?.().catch(() => {});
+      squareCardRef.current = null;
+    };
+  }, [
+    checkoutModalPlan,
+    squareConfig.configured,
+    squareConfig.environment,
+    squareConfig.applicationId,
+    squareConfig.locationId,
+    modalPricing?.finalCents,
+    modalPricing?.tierObj.name,
+    submitGooglePayOrder,
+  ]);
+
+  // Mount direct Google Pay pay.js when Square is NOT configured
+  useEffect(() => {
+    if (!checkoutModalPlan || squareConfig.configured) return;
     let active = true;
     const host = gpayButtonHostRef.current;
     if (host) host.innerHTML = '';
@@ -587,12 +784,40 @@ export function PricingBillingView({
     return () => {
       active = false;
     };
-  }, [checkoutModalPlan, googlePayConfig.environment, handleLaunchGooglePaySheet]);
+  }, [checkoutModalPlan, squareConfig.configured, googlePayConfig.environment, handleLaunchGooglePaySheet]);
 
+  async function handleSquareCardSubmit() {
+    if (!checkoutModalPlan || !squareCardRef.current) return;
+    setPayingNow(true);
+    setGpayError(null);
+    try {
+      const result = await squareCardRef.current.tokenize();
+      if (result.status !== 'OK' || !result.token) {
+        setGpayError(result.errors?.[0]?.message || 'Please check your card details and try again.');
+        setPayingNow(false);
+        return;
+      }
+      await submitGooglePayOrder({
+        planToPay: checkoutModalPlan,
+        squareNonce: result.token,
+        paymentMethodType: 'card',
+        cardNetwork: result.details?.card?.brand,
+        cardDetails: result.details?.card?.last4,
+      });
+    } catch {
+      setGpayError('Unable to verify your card. Please check your card details.');
+      setPayingNow(false);
+    }
+  }
 
   async function handleCardFormSubmit(e: FormEvent) {
     e.preventDefault();
     if (!checkoutModalPlan) return;
+
+    if (squareConfig.configured) {
+      await handleSquareCardSubmit();
+      return;
+    }
 
     const cleanName = cardholderName.trim();
     const digits = cardNumberInput.replace(/\D/g, '');
@@ -605,7 +830,11 @@ export function PricingBillingView({
       setGpayError('Please enter the cardholder name.');
       return;
     }
-    if (!passesLuhnCheck(digits)) {
+    const isTestEnv = googlePayConfig.environment === 'TEST';
+    const validNumber = isTestEnv
+      ? digits.length >= 13 && digits.length <= 19
+      : passesLuhnCheck(digits);
+    if (!validNumber) {
       setGpayError('Please enter a valid card number.');
       return;
     }
@@ -689,6 +918,7 @@ export function PricingBillingView({
 
       await onSavePricingDefaults({
         plan: 'starter',
+        billingCycle: 'monthly',
         baseFeeCents: 0,
         ratePerMileCents: 0,
         ratePerStopCents: 0,
@@ -707,12 +937,13 @@ export function PricingBillingView({
       });
 
       setSelectedPlan('starter');
+      setBillingCycle('monthly');
       setExtraProjects(0);
       setExtraStopsPerRoute(0);
       setExtraVolunteers(0);
       setShowCancelModal(false);
       setSaveMessage(
-        'Subscription canceled. Future billing has been stopped and your account is now on the Free plan.'
+        `Subscription canceled. Future billing has been stopped and your account is now on the ${resolvedTiers[0].name} plan.`
       );
     } catch {
       setCancelError('Network error canceling subscription. Please try again.');
@@ -734,10 +965,11 @@ export function PricingBillingView({
               </div>
               <div>
                 <h3 className="font-display text-base font-bold text-slate-900">
-                  Cancel Subscription?
+                  <EditableText textKey="cancel_modal_title" defaultText="Cancel Subscription?" />
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {currentProfileTierObj.name} • ${(currentPaidMonthlyCents / 100).toFixed(2)}/mo
+                  {currentProfileTierObj.name} • ${(currentPaidMonthlyCents / 100).toFixed(2)}
+                  {currentPaidBillingUnit}
                 </p>
               </div>
             </div>
@@ -752,14 +984,29 @@ export function PricingBillingView({
           </div>
 
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-600 space-y-1.5">
-            <p className="font-semibold text-slate-800">What happens when you cancel:</p>
+            <p className="font-semibold text-slate-800">
+              <EditableText
+                textKey="cancel_modal_what_happens"
+                defaultText="What happens when you cancel:"
+              />
+            </p>
             <ul className="list-disc pl-4 space-y-1">
-              <li>Recurring monthly billing stops immediately ($0/mo going forward).</li>
+              <li>
+                <EditableText
+                  textKey="cancel_modal_b1"
+                  defaultText="Recurring billing stops immediately ($0/mo going forward)."
+                />
+              </li>
               <li>
                 Your account moves back to {starterResolved.name} ({starterResolved.maxProjects},{' '}
                 {starterResolved.maxStopsPerRoute}, {starterResolved.includedVolunteers}).
               </li>
-              <li>Your existing contacts, routes, and check-in history remain saved.</li>
+              <li>
+                <EditableText
+                  textKey="cancel_modal_b3"
+                  defaultText="Your existing contacts, routes, and check-in history remain saved."
+                />
+              </li>
             </ul>
           </div>
 
@@ -776,7 +1023,7 @@ export function PricingBillingView({
               onClick={() => setShowCancelModal(false)}
               className="min-h-[38px] rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              Keep Subscription
+              <EditableText textKey="cancel_modal_keep_btn" defaultText="Keep Subscription" />
             </button>
             <button
               type="button"
@@ -803,7 +1050,9 @@ export function PricingBillingView({
       <div className="min-h-full bg-white px-5 py-8 sm:px-10 sm:py-12">
         <div className="mx-auto max-w-2xl space-y-8">
           <div>
-            <h1 className="font-display text-2xl font-bold text-slate-900">Account</h1>
+            <h1 className="font-display text-2xl font-bold text-slate-900">
+              <EditableText textKey="account_page_title" defaultText="Account" />
+            </h1>
             <p className="mt-1 text-sm text-slate-500">
               {profile?.email || 'Shliach Workspace Account'}
             </p>
@@ -822,11 +1071,13 @@ export function PricingBillingView({
           <section className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-bold text-slate-900">
-                Current Plan: {currentPlanName}
+                <EditableText textKey="account_current_plan_label" defaultText="Current Plan:" />{' '}
+                {currentPlanName}
               </h2>
               {canCancelSubscription && (
                 <span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                  Active • ${(currentPaidMonthlyCents / 100).toFixed(2)}/mo
+                  Active • ${(currentPaidMonthlyCents / 100).toFixed(2)}
+                  {currentPaidBillingUnit}
                 </span>
               )}
               {profile?.subscriptionStatus === 'canceled' && !canCancelSubscription && (
@@ -847,7 +1098,10 @@ export function PricingBillingView({
                     : 'Manage your plan or cancel anytime.'}
                 </>
               ) : (
-                'Manage your subscription plan and account settings.'
+                <EditableText
+                  textKey="account_plan_manage_sub"
+                  defaultText="Manage your subscription plan and account settings."
+                />
               )}
             </p>
 
@@ -857,7 +1111,7 @@ export function PricingBillingView({
                 onClick={() => onChangeSection('plans')}
                 className="min-h-[38px] rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] cursor-pointer"
               >
-                View Plans
+                <EditableText textKey="account_view_plans_btn" defaultText="View Plans" />
               </button>
 
               {canCancelSubscription && (
@@ -870,7 +1124,10 @@ export function PricingBillingView({
                   className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-white px-5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
                 >
                   <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Cancel Subscription</span>
+                  <EditableText
+                    textKey="account_cancel_sub_btn"
+                    defaultText="Cancel Subscription"
+                  />
                 </button>
               )}
             </div>
@@ -881,16 +1138,23 @@ export function PricingBillingView({
           {/* Usage & Capacity Bars */}
           <section className="space-y-4">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Workspace Usage</h2>
+              <h2 className="text-sm font-bold text-slate-900">
+                <EditableText textKey="account_usage_title" defaultText="Workspace Usage" />
+              </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Active projects, volunteers, and stop capacity on your account.
+                <EditableText
+                  textKey="account_usage_sub"
+                  defaultText="Active projects, volunteers, and stop capacity on your account."
+                />
               </p>
             </div>
 
             <div className="space-y-4">
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="font-medium text-slate-700">Projects</span>
+                  <span className="font-medium text-slate-700">
+                    <EditableText textKey="account_usage_projects" defaultText="Projects" />
+                  </span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {projectsCount} of {liveLimits.maxProjectsNum ?? 'Unlimited'}
                   </span>
@@ -905,7 +1169,9 @@ export function PricingBillingView({
 
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="font-medium text-slate-700">Volunteers</span>
+                  <span className="font-medium text-slate-700">
+                    <EditableText textKey="account_usage_volunteers" defaultText="Volunteers" />
+                  </span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {volunteersCount} of {liveLimits.maxVolunteersNum ?? 'Unlimited'}
                   </span>
@@ -920,7 +1186,12 @@ export function PricingBillingView({
 
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="font-medium text-slate-700">Largest Route Stops</span>
+                  <span className="font-medium text-slate-700">
+                    <EditableText
+                      textKey="account_usage_stops"
+                      defaultText="Largest Route Stops"
+                    />
+                  </span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {highestStopsOnAnyRoute} of {liveLimits.maxStopsPerRouteNum ?? 'Unlimited'}
                   </span>
@@ -937,7 +1208,12 @@ export function PricingBillingView({
 
               <div>
                 <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="font-medium text-slate-700">Saved Contacts</span>
+                  <span className="font-medium text-slate-700">
+                    <EditableText
+                      textKey="account_usage_contacts"
+                      defaultText="Saved Contacts"
+                    />
+                  </span>
                   <span className="font-mono font-semibold text-slate-900 tabular-nums">
                     {savedContactsCount} contacts
                   </span>
@@ -953,9 +1229,14 @@ export function PricingBillingView({
 
           {/* Account Security */}
           <section className="space-y-3">
-            <h2 className="text-sm font-bold text-slate-900">Account Security</h2>
+            <h2 className="text-sm font-bold text-slate-900">
+              <EditableText textKey="account_security_title" defaultText="Account Security" />
+            </h2>
             <p className="text-xs text-slate-500">
-              Sign out of your account on this device. Only one active sign-in is allowed at a time.
+              <EditableText
+                textKey="account_security_sub"
+                defaultText="Sign out of your account on this device. Only one active sign-in is allowed at a time."
+              />
             </p>
             <div className="pt-1">
               <button
@@ -964,7 +1245,7 @@ export function PricingBillingView({
                 className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Sign out</span>
+                <EditableText textKey="account_signout_btn" defaultText="Sign out" />
               </button>
             </div>
           </section>
@@ -978,19 +1259,74 @@ export function PricingBillingView({
   // =========================================================================
   // PLANS & PAYMENT PAGE
   // =========================================================================
+  const isAnnualBilling = billingCycle === 'annual';
+
   return (
     <div className="min-h-full bg-white px-4 py-8 sm:px-8 sm:py-12">
       <div className="mx-auto max-w-5xl space-y-8">
-        <div className="text-center space-y-2.5">
+        <div className="text-center space-y-3.5">
           <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-900">
             <EditableText textKey="pricing_page_title" defaultText="Plans and Pricing" />
           </h1>
           <p className="text-sm text-slate-500 flex items-center justify-center gap-2 flex-wrap">
-            <span>Choose the plan that fits your team and pay securely with</span>
+            <EditableText
+              textKey="pricing_page_subtitle"
+              defaultText="Choose the plan that fits your team and pay securely with"
+            />
             <GooglePayBadge />
           </p>
-        </div>
 
+          {/* Monthly vs Annual (20% Off) Billing Cycle Switch */}
+          <div className="flex flex-col items-center gap-1.5 pt-1">
+            <div
+              className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 p-1"
+              role="group"
+              aria-label="Billing frequency"
+            >
+              <button
+                type="button"
+                onClick={() => setBillingCycle('monthly')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  !isAnnualBilling
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <EditableText textKey="pricing_toggle_monthly" defaultText="Monthly" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setBillingCycle('annual')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  isAnnualBilling
+                    ? 'bg-[#0D7A6B] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <EditableText textKey="pricing_toggle_annual" defaultText="Annual" />
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    isAnnualBilling
+                      ? 'bg-white text-[#0D7A6B]'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  <EditableText textKey="pricing_annual_save_badge" defaultText="Save 20%" />
+                </span>
+              </button>
+            </div>
+            <p className="text-[11px] font-medium text-emerald-700">
+              <EditableText
+                textKey="pricing_annual_helper"
+                defaultText={
+                  isAnnualBilling
+                    ? '20% annual discount applied to all paid plans and capacity add-ons.'
+                    : 'Switch to Annual billing to get 20% off every paid plan & add-on.'
+                }
+              />
+            </p>
+          </div>
+        </div>
 
         {/* Active Subscription Status Banner with Cancel Subscription */}
         {canCancelSubscription && (
@@ -999,10 +1335,14 @@ export function PricingBillingView({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#0D7A6B] px-2.5 py-0.5 text-[11px] font-semibold text-white">
                   <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                  <span>Active Subscription</span>
+                  <EditableText
+                    textKey="pricing_active_sub_badge"
+                    defaultText="Active Subscription"
+                  />
                 </span>
                 <span className="text-sm font-bold text-slate-900">
-                  {currentProfileTierObj.name} — ${(currentPaidMonthlyCents / 100).toFixed(2)}/mo
+                  {currentProfileTierObj.name} — ${(currentPaidMonthlyCents / 100).toFixed(2)}
+                  {currentPaidBillingUnit}
                 </span>
               </div>
               <p className="text-xs text-slate-600">
@@ -1010,7 +1350,9 @@ export function PricingBillingView({
                   ? `Paid via ${profile.paymentMethodBrand} •••• ${profile.paymentMethodLast4}`
                   : profile?.subscriptionMode === 'google_pay'
                   ? `Paid via ${profile?.paymentMethodBrand || 'Google Pay'}`
-                  : 'Recurring monthly subscription'}
+                  : `Recurring ${
+                      profile?.billingCycle === 'annual' ? 'annual' : 'monthly'
+                    } subscription`}
                 {profile?.subscriptionRenewalDate
                   ? ` • Renews ${formatShortDate(profile.subscriptionRenewalDate)}`
                   : ''}
@@ -1025,7 +1367,7 @@ export function PricingBillingView({
               className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-white px-4 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
             >
               <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Cancel Subscription</span>
+              <EditableText textKey="pricing_cancel_sub_btn" defaultText="Cancel Subscription" />
             </button>
           </div>
         )}
@@ -1052,6 +1394,15 @@ export function PricingBillingView({
             const planKey = `tier_price_${p.id}`;
             const rawPriceUsd = getPrice(planKey, p.monthlyPriceUsd);
             const disc = applyItemDiscountUsd(rawPriceUsd, planKey, itemDiscounts);
+            const annualEffectiveMonthlyUsd =
+              isAnnualBilling && disc.finalUsd > 0
+                ? Math.round(disc.finalUsd * 0.8 * 100) / 100
+                : disc.finalUsd;
+            const annualBilledTotalUsd =
+              isAnnualBilling && disc.finalUsd > 0
+                ? Math.round(disc.finalUsd * 12 * 0.8 * 100) / 100
+                : disc.finalUsd;
+
             return (
               <div
                 key={p.id}
@@ -1066,7 +1417,7 @@ export function PricingBillingView({
               >
                 {isPopular && (
                   <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-[#0D7A6B] px-3 py-0.5 text-[11px] font-semibold text-white">
-                    Popular
+                    <EditableText textKey="pricing_popular_badge" defaultText="Popular" />
                   </span>
                 )}
 
@@ -1077,44 +1428,92 @@ export function PricingBillingView({
                         isPopular ? 'text-[#0D7A6B]' : 'text-slate-500'
                       }`}
                     >
-                      {p.name}
+                      <EditableText textKey={`plan_name_${p.id}`} defaultText={p.name} />
                     </p>
-                    {disc.discountUsd > 0 && (
+                    {disc.discountUsd > 0 ? (
                       <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                         {disc.badgeText}
                       </span>
-                    )}
+                    ) : isAnnualBilling && disc.finalUsd > 0 ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        20% OFF
+                      </span>
+                    ) : null}
                   </div>
 
-                  <div className="flex items-baseline gap-1.5 flex-wrap">
-                    {disc.discountUsd > 0 && (
-                      <span className="font-mono text-lg text-slate-400 line-through tabular-nums">
-                        {fmtUsd(disc.originalUsd)}
-                      </span>
+                  <div className="space-y-1">
+                    <div className="flex items-baseline gap-1.5 flex-wrap">
+                      {(disc.discountUsd > 0 || (isAnnualBilling && disc.finalUsd > 0)) && (
+                        <span className="font-mono text-lg text-slate-400 line-through tabular-nums">
+                          {fmtUsd(disc.discountUsd > 0 ? disc.originalUsd : disc.finalUsd)}
+                        </span>
+                      )}
+                      {isAnnualBilling && disc.finalUsd > 0 ? (
+                        <span className="font-display text-4xl font-bold text-slate-900 tabular-nums">
+                          {fmtUsd(annualEffectiveMonthlyUsd)}
+                        </span>
+                      ) : disc.discountUsd > 0 ? (
+                        <span className="font-display text-4xl font-bold text-slate-900 tabular-nums">
+                          {fmtUsd(disc.finalUsd)}
+                        </span>
+                      ) : (
+                        <span className="font-display text-4xl font-bold text-slate-900 tabular-nums">
+                          <EditablePrice priceKey={planKey} defaultUsd={p.monthlyPriceUsd} />
+                        </span>
+                      )}
+                      <span className="text-xs text-slate-500">/mo</span>
+                    </div>
+
+                    {isAnnualBilling && disc.finalUsd > 0 && (
+                      <p className="text-[11px] font-semibold text-emerald-700">
+                        Billed {fmtUsd(annualBilledTotalUsd)}/yr (20% off annual)
+                      </p>
                     )}
-                    <span className="font-display text-4xl font-bold text-slate-900 tabular-nums">
-                      {fmtUsd(disc.finalUsd)}
-                    </span>
-                    <span className="text-xs text-slate-500">/mo</span>
+
+                    {isAdmin && editMode && (disc.discountUsd > 0 || (isAnnualBilling && disc.finalUsd > 0)) && (
+                      <p className="text-[11px] text-amber-800">
+                        Base monthly:{' '}
+                        <EditablePrice priceKey={planKey} defaultUsd={p.monthlyPriceUsd} />
+                        /mo
+                      </p>
+                    )}
                   </div>
 
                   <hr className="border-slate-100" />
 
                   <div className="space-y-1.5 text-center text-xs text-slate-600 py-1">
-                    <p className="font-semibold text-slate-900">{p.maxStopsPerRoute}</p>
-                    <p>{p.maxProjects}</p>
-                    <p>{p.includedVolunteers}</p>
+                    <p className="font-semibold text-slate-900">
+                      <EditableText
+                        textKey={`plan_stops_${p.id}`}
+                        defaultText={p.maxStopsPerRoute}
+                      />
+                    </p>
+                    <p>
+                      <EditableText
+                        textKey={`plan_projects_${p.id}`}
+                        defaultText={p.maxProjects}
+                      />
+                    </p>
+                    <p>
+                      <EditableText
+                        textKey={`plan_volunteers_${p.id}`}
+                        defaultText={p.includedVolunteers}
+                      />
+                    </p>
                   </div>
 
                   {p.additions && p.additions.length > 0 ? (
                     <div className="border-t border-slate-100 pt-3 space-y-2 text-left">
                       {p.additionsHeading && (
                         <p className="text-[11px] font-medium text-slate-500">
-                          {p.additionsHeading}
+                          <EditableText
+                            textKey={`plan_add_heading_${p.id}`}
+                            defaultText={p.additionsHeading}
+                          />
                         </p>
                       )}
                       <ul className="space-y-1.5">
-                        {p.additions.map((item) => (
+                        {p.additions.map((item, idx) => (
                           <li
                             key={item}
                             className="flex items-start gap-2 text-xs text-slate-900"
@@ -1123,7 +1522,12 @@ export function PricingBillingView({
                               className="h-3.5 w-3.5 text-[#0D7A6B] shrink-0 mt-0.5"
                               aria-hidden="true"
                             />
-                            <strong className="font-bold leading-snug">{item}</strong>
+                            <strong className="font-bold leading-snug">
+                              <EditableText
+                                textKey={`plan_add_${p.id}_${idx}`}
+                                defaultText={item}
+                              />
+                            </strong>
                           </li>
                         ))}
                       </ul>
@@ -1131,7 +1535,11 @@ export function PricingBillingView({
                   ) : (
                     <div className="border-t border-slate-100 pt-3 text-left">
                       <p className="text-[11px] text-slate-500 leading-relaxed">
-                        {p.billingFeatures}
+                        <EditableText
+                          textKey={`plan_features_${p.id}`}
+                          defaultText={p.billingFeatures}
+                          multiline
+                        />
                       </p>
                     </div>
                   )}
@@ -1150,21 +1558,137 @@ export function PricingBillingView({
                       : 'bg-[#0D7A6B] text-white hover:bg-[#0A6357]'
                   }`}
                 >
-                  {isCurrent && !isAdminView
-                    ? 'Current Plan'
-                    : disc.finalUsd > 0
-                    ? `Pay with Google Pay — ${p.name}`
-                    : `Switch to ${p.name}`}
+                  {isCurrent && !isAdminView ? (
+                    <EditableText textKey="pricing_current_plan_btn" defaultText="Current Plan" />
+                  ) : disc.finalUsd > 0 ? (
+                    `Choose ${p.name} — ${
+                      isAnnualBilling
+                        ? `${fmtUsd(annualBilledTotalUsd)}/yr`
+                        : `${fmtUsd(disc.finalUsd)}/mo`
+                    }`
+                  ) : (
+                    `Switch to ${p.name}`
+                  )}
                 </button>
               </div>
             );
           })}
         </div>
 
+        {/* Capacity Add-Ons */}
+        <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                <EditableText
+                  textKey="addons_section_title"
+                  defaultText="Optional Capacity Add-Ons"
+                />
+              </h2>
+              <p className="text-xs text-slate-500">
+                <EditableText
+                  textKey="addons_section_sub"
+                  defaultText="Expand stops, volunteers, or projects on any plan. Annual billing saves 20%."
+                />
+              </p>
+            </div>
+            {isAnnualBilling && (
+              <span className="rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                20% Annual Discount Active
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {[
+              {
+                titleKey: 'addons_stops_title',
+                defaultTitle: 'Extra Stops / Route',
+                choices: STOPS_ADDON_CHOICES,
+                selectedVal: extraStopsPerRoute,
+                onSelect: setExtraStopsPerRoute,
+              },
+              {
+                titleKey: 'addons_volunteers_title',
+                defaultTitle: 'Extra Volunteers',
+                choices: VOLUNTEERS_ADDON_CHOICES,
+                selectedVal: extraVolunteers,
+                onSelect: setExtraVolunteers,
+              },
+              {
+                titleKey: 'addons_projects_title',
+                defaultTitle: 'Extra Projects',
+                choices: PROJECTS_ADDON_CHOICES,
+                selectedVal: extraProjects,
+                onSelect: setExtraProjects,
+              },
+            ].map((group) => (
+              <div
+                key={group.titleKey}
+                className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2"
+              >
+                <p className="text-xs font-bold text-slate-800">
+                  <EditableText textKey={group.titleKey} defaultText={group.defaultTitle} />
+                </p>
+                <div className="space-y-1.5">
+                  {group.choices.map((c) => {
+                    const active = group.selectedVal === c.amount;
+                    const baseAddonUsd =
+                      c.amount > 0 ? getPrice(c.priceKey, c.defaultPriceUsd) : 0;
+                    const addonDisc = applyItemDiscountUsd(baseAddonUsd, c.priceKey, itemDiscounts);
+                    const annualEq =
+                      isAnnualBilling && addonDisc.finalUsd > 0
+                        ? Math.round(addonDisc.finalUsd * 0.8 * 100) / 100
+                        : addonDisc.finalUsd;
+                    return (
+                      <div
+                        key={c.priceKey}
+                        onClick={() => group.onSelect(c.amount)}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer transition-colors ${
+                          active
+                            ? 'border-[#0D7A6B] bg-teal-50/70 font-semibold text-slate-900'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="truncate">{c.label}</span>
+                        {c.amount <= 0 ? (
+                          <span className="font-mono text-[11px] text-slate-500">$0</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 shrink-0 font-mono text-[11px]">
+                            {isAnnualBilling ? (
+                              <>
+                                <span className="text-slate-900">{fmtUsd(annualEq)}/mo</span>
+                                {isAdmin && editMode && (
+                                  <EditablePrice
+                                    priceKey={c.priceKey}
+                                    defaultUsd={c.defaultPriceUsd}
+                                  />
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <EditablePrice
+                                  priceKey={c.priceKey}
+                                  defaultUsd={c.defaultPriceUsd}
+                                />
+                                <span>/mo</span>
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
         {/* Compare Plans Table */}
         <section className="space-y-4 pt-2">
           <h2 className="text-center font-display text-xl font-bold text-slate-900">
-            Compare plans
+            <EditableText textKey="compare_plans_title" defaultText="Compare plans" />
           </h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
@@ -1178,14 +1702,43 @@ export function PricingBillingView({
                         t.id === 'pro_plus' ? 'text-[#0D7A6B]' : 'text-slate-900'
                       }`}
                     >
-                      {t.name}
+                      <EditableText textKey={`plan_name_${t.id}`} defaultText={t.name} />
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-600">
                 <tr>
-                  <td className="py-3.5 pr-4 font-medium text-slate-800">Projects</td>
+                  <td className="py-3.5 pr-4 font-medium text-slate-800">
+                    <EditableText textKey="compare_row_price" defaultText="Price" />
+                  </td>
+                  {resolvedTiers.map((t) => {
+                    const pKey = `tier_price_${t.id}`;
+                    const pUsd = getPrice(pKey, t.monthlyPriceUsd);
+                    const pDisc = applyItemDiscountUsd(pUsd, pKey, itemDiscounts);
+                    const pEq =
+                      isAnnualBilling && pDisc.finalUsd > 0
+                        ? Math.round(pDisc.finalUsd * 0.8 * 100) / 100
+                        : pDisc.finalUsd;
+                    return (
+                      <td key={t.id} className="py-3.5 px-4 text-center font-mono">
+                        {pEq === 0 ? (
+                          '$0/mo'
+                        ) : isAnnualBilling ? (
+                          <span>{fmtUsd(pEq)}/mo (yr)</span>
+                        ) : (
+                          <span>
+                            <EditablePrice priceKey={pKey} defaultUsd={t.monthlyPriceUsd} />/mo
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+                <tr>
+                  <td className="py-3.5 pr-4 font-medium text-slate-800">
+                    <EditableText textKey="compare_row_projects" defaultText="Projects" />
+                  </td>
                   {resolvedTiers.map((t) => (
                     <td key={t.id} className="py-3.5 px-4 text-center font-mono">
                       {t.maxProjectsNum ?? 'Unlimited'}
@@ -1193,7 +1746,9 @@ export function PricingBillingView({
                   ))}
                 </tr>
                 <tr>
-                  <td className="py-3.5 pr-4 font-medium text-slate-800">Stops per route</td>
+                  <td className="py-3.5 pr-4 font-medium text-slate-800">
+                    <EditableText textKey="compare_row_stops" defaultText="Stops per route" />
+                  </td>
                   {resolvedTiers.map((t) => (
                     <td key={t.id} className="py-3.5 px-4 text-center font-mono">
                       {t.maxStopsPerRouteNum ?? 'Unlimited'}
@@ -1201,50 +1756,12 @@ export function PricingBillingView({
                   ))}
                 </tr>
                 <tr>
-                  <td className="py-3.5 pr-4 font-medium text-slate-800">Volunteers</td>
+                  <td className="py-3.5 pr-4 font-medium text-slate-800">
+                    <EditableText textKey="compare_row_volunteers" defaultText="Volunteers" />
+                  </td>
                   {resolvedTiers.map((t) => (
                     <td key={t.id} className="py-3.5 px-4 text-center font-mono">
                       {t.maxVolunteersNum ?? 'Unlimited'}
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3.5 pr-4 font-medium text-slate-800">
-                    No-Doubles &amp; Built-In Directions
-                  </td>
-                  {resolvedTiers.map((t) => (
-                    <td key={t.id} className="py-3.5 px-4 text-center">
-                      <Check className="mx-auto h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3.5 pr-4 font-medium text-slate-800">
-                    Fastest Optimizer, Auto-Divide &amp; Bulk Stop Times
-                  </td>
-                  {resolvedTiers.map((t) => (
-                    <td key={t.id} className="py-3.5 px-4 text-center">
-                      <Check className="mx-auto h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3.5 pr-4 font-medium text-slate-800">
-                    Custom Check-In Fields &amp; Map Zone Selector
-                  </td>
-                  {resolvedTiers.map((t) => (
-                    <td key={t.id} className="py-3.5 px-4 text-center">
-                      <Check className="mx-auto h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td className="py-3.5 pr-4 font-medium text-slate-800">
-                    Multi-Center Fleet Dispatch &amp; Dedicated Onboarding
-                  </td>
-                  {resolvedTiers.map((t) => (
-                    <td key={t.id} className="py-3.5 px-4 text-center">
-                      <Check className="mx-auto h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
                     </td>
                   ))}
                 </tr>
@@ -1269,7 +1786,9 @@ export function PricingBillingView({
                 <GooglePayBadge />
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="font-display text-sm font-bold">Checkout</h3>
+                    <h3 className="font-display text-sm font-bold">
+                      <EditableText textKey="checkout_modal_title" defaultText="Checkout" />
+                    </h3>
                     {googlePayConfig.environment === 'TEST' && (
                       <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
                         Test Mode
@@ -1277,7 +1796,10 @@ export function PricingBillingView({
                     )}
                   </div>
                   <p className="text-[11px] text-slate-300">
-                    {googlePayConfig.merchantName} • Monthly Subscription
+                    {googlePayConfig.merchantName} •{' '}
+                    {modalPricing.isAnnual
+                      ? 'Annual Subscription (20% Off)'
+                      : 'Monthly Subscription'}
                   </p>
                 </div>
               </div>
@@ -1295,7 +1817,10 @@ export function PricingBillingView({
               {/* Order Summary */}
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between text-slate-700">
-                  <span>{modalPricing.tierObj.name} Plan</span>
+                  <span>
+                    {modalPricing.tierObj.name} Plan (
+                    {modalPricing.isAnnual ? 'Annual' : 'Monthly'})
+                  </span>
                   <span className="font-mono font-semibold">${modalPricing.baseUsd.toFixed(2)}/mo</span>
                 </div>
                 {modalPricing.addonsUsd > 0 && (
@@ -1314,10 +1839,21 @@ export function PricingBillingView({
                     </span>
                   </div>
                 )}
+                {modalPricing.isAnnual && modalPricing.annualSavingsUsd > 0 && (
+                  <div className="flex items-center justify-between text-emerald-700">
+                    <span>Annual Plan Discount (20% Off)</span>
+                    <span className="font-mono font-semibold">
+                      -${modalPricing.annualSavingsUsd.toFixed(2)}/yr
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between border-t border-slate-200 pt-2 mt-2 text-sm font-bold text-slate-900">
-                  <span>Total Due Today</span>
+                  <span>
+                    <EditableText textKey="checkout_total_label" defaultText="Total Due Today" />
+                  </span>
                   <span className="font-mono tabular-nums">
-                    ${(modalPricing.finalCents / 100).toFixed(2)}/mo
+                    ${(modalPricing.finalCents / 100).toFixed(2)}
+                    {modalPricing.isAnnual ? '/yr' : '/mo'}
                   </span>
                 </div>
               </div>
@@ -1328,49 +1864,60 @@ export function PricingBillingView({
                 </div>
               )}
 
-              {/* Google Pay Button Host */}
-              <div className="space-y-2.5">
-                {gpayReadyState === 'checking' && (
-                  <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                    <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
-                    <span>Loading Google Pay...</span>
-                  </div>
-                )}
+              {/* Google Pay Section */}
+              {squareConfig.configured ? (
+                <div className="space-y-2.5">
+                  <div
+                    id="square-google-pay-container"
+                    className={squareGpayReady ? 'w-full min-h-[46px]' : 'hidden'}
+                  />
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {gpayReadyState === 'checking' && (
+                    <div className="flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                      <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+                      <span>Loading Google Pay...</span>
+                    </div>
+                  )}
 
-                <div
-                  ref={gpayButtonHostRef}
-                  className={gpayReadyState === 'ready' ? 'w-full min-h-[46px]' : 'hidden'}
-                />
+                  <div
+                    ref={gpayButtonHostRef}
+                    className={gpayReadyState === 'ready' ? 'w-full min-h-[46px]' : 'hidden'}
+                  />
 
-                {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'TEST' && (
-                  <button
-                    type="button"
-                    disabled={payingNow}
-                    onClick={() =>
-                      void submitGooglePayOrder({
-                        planToPay: checkoutModalPlan,
-                        cardNetwork: 'VISA',
-                        cardDetails: '4242',
-                        testModeConfirm: true,
-                      })
-                    }
-                    className="min-h-[46px] w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-900 disabled:opacity-60 cursor-pointer transition-colors"
-                  >
-                    <GooglePayBadge />
-                    <span>
-                      {payingNow
-                        ? 'Processing Google Pay...'
-                        : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}/mo with Google Pay`}
-                    </span>
-                  </button>
-                )}
+                  {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'TEST' && (
+                    <button
+                      type="button"
+                      disabled={payingNow}
+                      onClick={() =>
+                        void submitGooglePayOrder({
+                          planToPay: checkoutModalPlan,
+                          cardNetwork: 'VISA',
+                          cardDetails: '4242',
+                          testModeConfirm: true,
+                        })
+                      }
+                      className="min-h-[46px] w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-900 disabled:opacity-60 cursor-pointer transition-colors"
+                    >
+                      <GooglePayBadge />
+                      <span>
+                        {payingNow
+                          ? 'Processing Google Pay...'
+                          : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}${
+                              modalPricing.isAnnual ? '/yr' : '/mo'
+                            } with Google Pay`}
+                      </span>
+                    </button>
+                  )}
 
-                {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'PRODUCTION' && (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-                    Google Pay express sheet is unavailable in this frame — enter your card details below.
-                  </div>
-                )}
-              </div>
+                  {gpayReadyState === 'unavailable' && googlePayConfig.environment === 'PRODUCTION' && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+                      Google Pay express sheet is unavailable in this frame — enter your card details below.
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Divider */}
               <div className="relative flex items-center py-0.5">
@@ -1381,12 +1928,56 @@ export function PricingBillingView({
                 <div className="grow border-t border-slate-200" />
               </div>
 
-              {/* Card Input Form */}
-              <form onSubmit={(e) => void handleCardFormSubmit(e)} className="space-y-3">
-                <div>
-                  <label htmlFor="card-holder-name" className="block text-[11px] font-medium text-slate-700 mb-1">
-                    Name on Card
-                  </label>
+              {/* Card Input Form (Square Hosted Fields when configured, or built-in Test Mode card input) */}
+              {squareConfig.configured ? (
+                <form onSubmit={(e) => void handleCardFormSubmit(e)} className="space-y-3">
+                  {squareCardState === 'loading' && (
+                    <div className="flex min-h-[56px] items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-600">
+                      <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+                      <span>Loading secure card fields...</span>
+                    </div>
+                  )}
+                  <div
+                    id="square-card-container"
+                    className={squareCardState === 'loading' ? 'hidden' : 'min-h-[56px]'}
+                  />
+                  <button
+                    type="submit"
+                    disabled={payingNow || squareCardState !== 'ready'}
+                    className="min-h-[42px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] disabled:opacity-60 cursor-pointer transition-colors"
+                  >
+                    <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {payingNow
+                        ? 'Charging Card...'
+                        : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}${
+                            modalPricing.isAnnual ? '/yr' : '/mo'
+                          } with Card`}
+                    </span>
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={(e) => void handleCardFormSubmit(e)} className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="card-holder-name" className="block text-[11px] font-medium text-slate-700">
+                      Name on Card
+                    </label>
+                    {googlePayConfig.environment === 'TEST' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGpayError(null);
+                          setCardholderName(profile?.displayName || 'Test User');
+                          setCardNumberInput('4242 4242 4242 4242');
+                          setCardExpiryInput('12/28');
+                          setCardCvcInput('123');
+                        }}
+                        className="text-[11px] font-semibold text-[#0D7A6B] hover:underline cursor-pointer"
+                      >
+                        Fill test card
+                      </button>
+                    )}
+                  </div>
                   <input
                     id="card-holder-name"
                     type="text"
@@ -1397,87 +1988,89 @@ export function PricingBillingView({
                     placeholder="Full name"
                     className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-[#0D7A6B] focus:outline-none"
                   />
-                </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="card-number" className="block text-[11px] font-medium text-slate-700">
-                      Card Number
-                    </label>
-                    {cardNumberInput.replace(/\D/g, '').length >= 1 && (
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                        {detectCardNetwork(cardNumberInput.replace(/\D/g, ''))}
-                      </span>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <CreditCard
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="card-number"
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      autoComplete="cc-number"
-                      value={cardNumberInput}
-                      onChange={(e) => setCardNumberInput(formatCardNumberInput(e.target.value))}
-                      placeholder="1234 5678 9012 3456"
-                      className="w-full min-h-[38px] rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="card-expiry" className="block text-[11px] font-medium text-slate-700 mb-1">
-                      Expiration
-                    </label>
-                    <input
-                      id="card-expiry"
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      autoComplete="cc-exp"
-                      value={cardExpiryInput}
-                      onChange={(e) => setCardExpiryInput(formatExpiryInput(e.target.value))}
-                      placeholder="MM/YY"
-                      className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
-                    />
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="card-number" className="block text-[11px] font-medium text-slate-700">
+                        Card Number
+                      </label>
+                      {cardNumberInput.replace(/\D/g, '').length >= 1 && (
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          {detectCardNetwork(cardNumberInput.replace(/\D/g, ''))}
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <CreditCard
+                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="card-number"
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        autoComplete="cc-number"
+                        value={cardNumberInput}
+                        onChange={(e) => setCardNumberInput(formatCardNumberInput(e.target.value))}
+                        placeholder="4242 4242 4242 4242"
+                        className="w-full min-h-[38px] rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label htmlFor="card-cvc" className="block text-[11px] font-medium text-slate-700 mb-1">
-                      CVC
-                    </label>
-                    <input
-                      id="card-cvc"
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={4}
-                      required
-                      autoComplete="cc-csc"
-                      value={cardCvcInput}
-                      onChange={(e) => setCardCvcInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="123"
-                      className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
-                    />
-                  </div>
-                </div>
 
-                <button
-                  type="submit"
-                  disabled={payingNow}
-                  className="min-h-[42px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] disabled:opacity-60 cursor-pointer transition-colors"
-                >
-                  <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>
-                    {payingNow
-                      ? 'Processing Payment...'
-                      : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}/mo with Card`}
-                  </span>
-                </button>
-              </form>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="card-expiry" className="block text-[11px] font-medium text-slate-700 mb-1">
+                        Expiration
+                      </label>
+                      <input
+                        id="card-expiry"
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        autoComplete="cc-exp"
+                        value={cardExpiryInput}
+                        onChange={(e) => setCardExpiryInput(formatExpiryInput(e.target.value))}
+                        placeholder="MM/YY"
+                        className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="card-cvc" className="block text-[11px] font-medium text-slate-700 mb-1">
+                        CVC
+                      </label>
+                      <input
+                        id="card-cvc"
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={4}
+                        required
+                        autoComplete="cc-csc"
+                        value={cardCvcInput}
+                        onChange={(e) => setCardCvcInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        placeholder="123"
+                        className="w-full min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-[#0D7A6B] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={payingNow}
+                    className="min-h-[42px] w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0D7A6B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] disabled:opacity-60 cursor-pointer transition-colors"
+                  >
+                    <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {payingNow
+                        ? 'Processing Payment...'
+                        : `Pay $${(modalPricing.finalCents / 100).toFixed(2)}${
+                            modalPricing.isAnnual ? '/yr' : '/mo'
+                          } with Card`}
+                    </span>
+                  </button>
+                </form>
+              )}
 
               <div className="flex items-center justify-between pt-1">
                 <span className="text-[11px] text-slate-400">

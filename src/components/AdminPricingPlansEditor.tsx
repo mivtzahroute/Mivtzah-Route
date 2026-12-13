@@ -4,10 +4,13 @@ import {
   ItemDiscountConfig,
   PlanOverrideConfig,
   PRICING_TIERS,
+  PROJECTS_ADDON_CHOICES,
   resolvePricingTier,
+  STOPS_ADDON_CHOICES,
+  VOLUNTEERS_ADDON_CHOICES,
   WorkspaceSettings,
 } from '../types/app';
-import { CheckCircle2, Percent, RotateCcw, Save, Sliders, Tag } from 'lucide-react';
+import { CheckCircle2, Percent, PlusCircle, RotateCcw, Save, Sliders, Tag } from 'lucide-react';
 
 interface AdminPricingPlansEditorProps {
   settings: WorkspaceSettings;
@@ -37,6 +40,21 @@ interface DraftDiscountRow {
   label: string;
 }
 
+const ALL_ADDON_CHOICES = [
+  ...STOPS_ADDON_CHOICES.filter((c) => c.amount > 0).map((c) => ({
+    ...c,
+    title: `Extra Stops (${c.label})`,
+  })),
+  ...VOLUNTEERS_ADDON_CHOICES.filter((c) => c.amount > 0).map((c) => ({
+    ...c,
+    title: `Extra Volunteers (${c.label})`,
+  })),
+  ...PROJECTS_ADDON_CHOICES.filter((c) => c.amount > 0).map((c) => ({
+    ...c,
+    title: `Extra Projects (${c.label})`,
+  })),
+];
+
 function buildInitialPlans(settings: WorkspaceSettings): Record<string, DraftPlanRow> {
   const map: Record<string, DraftPlanRow> = {};
   for (const raw of PRICING_TIERS) {
@@ -56,10 +74,22 @@ function buildInitialPlans(settings: WorkspaceSettings): Record<string, DraftPla
   return map;
 }
 
+function buildInitialAddonPrices(settings: WorkspaceSettings): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const choice of ALL_ADDON_CHOICES) {
+    const val = settings.priceOverrides?.[choice.priceKey];
+    map[choice.priceKey] = String(typeof val === 'number' ? val : choice.defaultPriceUsd);
+  }
+  return map;
+}
+
 function buildInitialDiscounts(settings: WorkspaceSettings): Record<string, DraftDiscountRow> {
   const map: Record<string, DraftDiscountRow> = {};
-  for (const tier of PRICING_TIERS) {
-    const key = `tier_price_${tier.id}`;
+  const allKeys = [
+    ...PRICING_TIERS.map((t) => `tier_price_${t.id}`),
+    ...ALL_ADDON_CHOICES.map((c) => c.priceKey),
+  ];
+  for (const key of allKeys) {
     const d = settings.itemDiscounts?.[key];
     if (d && d.active && d.value > 0) {
       map[key] = {
@@ -82,6 +112,9 @@ export function AdminPricingPlansEditor({
   const [planDrafts, setPlanDrafts] = useState<Record<string, DraftPlanRow>>(() =>
     buildInitialPlans(settings)
   );
+  const [addonPriceDrafts, setAddonPriceDrafts] = useState<Record<string, string>>(() =>
+    buildInitialAddonPrices(settings)
+  );
   const [discounts, setDiscounts] = useState<Record<string, DraftDiscountRow>>(() =>
     buildInitialDiscounts(settings)
   );
@@ -90,6 +123,7 @@ export function AdminPricingPlansEditor({
 
   useEffect(() => {
     setPlanDrafts(buildInitialPlans(settings));
+    setAddonPriceDrafts(buildInitialAddonPrices(settings));
     setDiscounts(buildInitialDiscounts(settings));
   }, [settings]);
 
@@ -117,8 +151,11 @@ export function AdminPricingPlansEditor({
 
   function buildItemDiscountsPayload(): Record<string, ItemDiscountConfig> {
     const out: Record<string, ItemDiscountConfig> = {};
-    for (const tier of PRICING_TIERS) {
-      const key = `tier_price_${tier.id}`;
+    const allKeys = [
+      ...PRICING_TIERS.map((t) => `tier_price_${t.id}`),
+      ...ALL_ADDON_CHOICES.map((c) => c.priceKey),
+    ];
+    for (const key of allKeys) {
       const d = discounts[key];
       if (!d || d.mode === 'none') continue;
       const num = Number(d.value);
@@ -160,6 +197,11 @@ export function AdminPricingPlansEditor({
         };
       }
 
+      for (const choice of ALL_ADDON_CHOICES) {
+        const val = Math.max(0, Math.round(Number(addonPriceDrafts[choice.priceKey] ?? choice.defaultPriceUsd) * 100) / 100);
+        nextPriceOverrides[choice.priceKey] = val;
+      }
+
       const nextItemDiscounts = buildItemDiscountsPayload();
 
       await onSavePricingConfig({
@@ -168,7 +210,7 @@ export function AdminPricingPlansEditor({
         itemDiscounts: nextItemDiscounts,
       });
 
-      setSavedBanner('Saved all plan limits, prices, and plan discounts live!');
+      setSavedBanner('Saved all plan limits, add-on prices, and discounts live!');
     } finally {
       setSaving(false);
     }
@@ -202,7 +244,7 @@ export function AdminPricingPlansEditor({
               Manage Plans, All Pricing &amp; Item Discounts
             </h2>
             <p className="text-[11px] text-teal-100">
-              Change what each plan includes (stops, projects, volunteers), adjust any price, or discount specific plans.
+              Change plan names, limits, any plan or add-on price, or discount specific items.
             </p>
           </div>
         </div>
@@ -237,7 +279,7 @@ export function AdminPricingPlansEditor({
         </div>
       </div>
 
-      <div className="p-5 space-y-5">
+      <div className="p-5 space-y-6">
         {savedBanner && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900 flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" aria-hidden="true" />
@@ -248,7 +290,7 @@ export function AdminPricingPlansEditor({
         <div className="flex items-center gap-2">
           <Tag className="h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
           <h3 className="text-sm font-bold text-slate-900">
-            Subscription Plans — What You Get, Pricing &amp; Plan Discounts
+            Subscription Plans — Names, Limits, Pricing &amp; Discounts
           </h3>
         </div>
 
@@ -286,7 +328,7 @@ export function AdminPricingPlansEditor({
                     <input
                       type="number"
                       min="0"
-                      step="1"
+                      step="0.01"
                       value={draft.priceUsd}
                       onChange={(e) => updatePlanField(raw.id, 'priceUsd', e.target.value)}
                       className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 py-1 font-mono text-xs font-semibold text-slate-900 tabular-nums"
@@ -381,7 +423,7 @@ export function AdminPricingPlansEditor({
                     {preview.discountUsd > 0 && (
                       <span className="font-mono text-[11px] font-bold text-emerald-800">
                         <span className="line-through text-slate-400 mr-1">
-                          ${preview.originalUsd.toFixed(0)}
+                          ${preview.originalUsd.toFixed(2)}
                         </span>
                         $
                         {preview.finalUsd % 1 === 0
@@ -410,7 +452,7 @@ export function AdminPricingPlansEditor({
                     <input
                       type="number"
                       min="0"
-                      step="1"
+                      step="0.01"
                       disabled={disc.mode === 'none'}
                       value={disc.mode === 'none' ? '' : disc.value}
                       onChange={(e) => updateDiscountField(priceKey, 'value', e.target.value)}
@@ -430,6 +472,91 @@ export function AdminPricingPlansEditor({
               </div>
             );
           })}
+        </div>
+
+        {/* Capacity Add-On Pricing & Discounts */}
+        <div className="space-y-3 pt-2 border-t border-slate-200">
+          <div className="flex items-center gap-2">
+            <PlusCircle className="h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Capacity Add-On Tiers — Monthly Prices &amp; Discounts
+            </h3>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {ALL_ADDON_CHOICES.map((choice) => {
+              const disc = discounts[choice.priceKey] || { mode: 'none', value: '', label: '' };
+              const rawUsd = Math.max(0, Number(addonPriceDrafts[choice.priceKey] ?? choice.defaultPriceUsd));
+              const preview = applyItemDiscountUsd(rawUsd, choice.priceKey, livePreviewDiscounts);
+
+              return (
+                <div
+                  key={choice.priceKey}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800">{choice.title}</span>
+                    {preview.discountUsd > 0 && (
+                      <span className="font-mono text-[11px] font-bold text-emerald-700">
+                        ${preview.finalUsd.toFixed(2)}/mo
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-xs text-slate-500">$</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={addonPriceDrafts[choice.priceKey] ?? String(choice.defaultPriceUsd)}
+                      onChange={(e) =>
+                        setAddonPriceDrafts((prev) => ({
+                          ...prev,
+                          [choice.priceKey]: e.target.value,
+                        }))
+                      }
+                      className="w-full min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs font-semibold text-slate-900 tabular-nums"
+                    />
+                    <span className="text-[11px] text-slate-500">/mo</span>
+                  </div>
+                  <div className="grid grid-cols-12 gap-1.5">
+                    <select
+                      value={disc.mode}
+                      onChange={(e) =>
+                        updateDiscountField(
+                          choice.priceKey,
+                          'mode',
+                          e.target.value as 'none' | 'percent' | 'fixed'
+                        )
+                      }
+                      className="col-span-5 rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] text-slate-800"
+                    >
+                      <option value="none">No Disc.</option>
+                      <option value="percent">% Off</option>
+                      <option value="fixed">$ Off</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      disabled={disc.mode === 'none'}
+                      value={disc.mode === 'none' ? '' : disc.value}
+                      onChange={(e) => updateDiscountField(choice.priceKey, 'value', e.target.value)}
+                      placeholder="Amt"
+                      className="col-span-3 rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-[11px] text-slate-900 disabled:bg-slate-100"
+                    />
+                    <input
+                      type="text"
+                      disabled={disc.mode === 'none'}
+                      value={disc.mode === 'none' ? '' : disc.label}
+                      onChange={(e) => updateDiscountField(choice.priceKey, 'label', e.target.value)}
+                      placeholder="Label"
+                      className="col-span-4 rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] text-slate-900 disabled:bg-slate-100"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {/* Bottom Save Row */}

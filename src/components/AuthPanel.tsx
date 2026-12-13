@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { MivtzahBrandMark } from './MivtzahLogo';
+import { EditableText } from './AdminEditable';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
 export type PortalChoice = 'shliach' | 'volunteer';
@@ -173,18 +174,42 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
           <div className="flex items-center gap-2.5 lg:hidden mb-3">
             <MivtzahBrandMark size="sm" />
             <span className="font-display text-sm font-bold tracking-tight text-slate-900">
-              Mivtzah Route
+              <EditableText textKey="brand_title" defaultText="Mivtzah Route" />
             </span>
           </div>
           <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-            {mode === 'signin' && 'Welcome back'}
-            {mode === 'signup' && 'Create your account'}
-            {mode === 'reset' && 'Reset your password'}
+            {mode === 'signin' && (
+              <EditableText textKey="auth_title_signin" defaultText="Welcome back" />
+            )}
+            {mode === 'signup' && (
+              <EditableText textKey="auth_title_signup" defaultText="Create your account" />
+            )}
+            {mode === 'reset' && (
+              <EditableText textKey="auth_title_reset" defaultText="Reset your password" />
+            )}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            {mode === 'signin' && 'Sign in to your Shliach or Volunteer portal.'}
-            {mode === 'signup' && 'Start on the Free plan and manage routes in minutes.'}
-            {mode === 'reset' && 'Enter your email to receive a password reset link.'}
+            {mode === 'signin' && (
+              <EditableText
+                textKey="auth_sub_signin"
+                multiline
+                defaultText="Sign in to your Shliach or Volunteer portal."
+              />
+            )}
+            {mode === 'signup' && (
+              <EditableText
+                textKey="auth_sub_signup"
+                multiline
+                defaultText="Start on the Starters plan and manage routes in minutes."
+              />
+            )}
+            {mode === 'reset' && (
+              <EditableText
+                textKey="auth_sub_reset"
+                multiline
+                defaultText="Enter your email to receive a password reset link."
+              />
+            )}
           </p>
         </div>
         {isModal && onClose && (
@@ -230,7 +255,7 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          Sign In
+          <EditableText textKey="auth_tab_signin" defaultText="Sign In" />
         </button>
         <button
           type="button"
@@ -247,7 +272,7 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          Sign Up
+          <EditableText textKey="auth_tab_signup" defaultText="Sign Up" />
         </button>
         <button
           type="button"
@@ -264,14 +289,16 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          Reset
+          <EditableText textKey="auth_tab_reset" defaultText="Reset" />
         </button>
       </div>
 
       {/* Portal Selector for Sign In */}
       {mode === 'signin' && (
         <div className="mt-4">
-          <span className="block text-xs font-semibold text-slate-700 mb-2">Select Portal</span>
+          <span className="block text-xs font-semibold text-slate-700 mb-2">
+            <EditableText textKey="auth_select_portal" defaultText="Select Portal" />
+          </span>
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -284,10 +311,10 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
             >
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                 <Building2 className="h-3.5 w-3.5 text-[#0D7A6B]" aria-hidden="true" />
-                <span>Shliach</span>
+                <EditableText textKey="auth_portal_shliach_title" defaultText="Shliach" />
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500 leading-snug">
-                Routes, contacts &amp; team
+                <EditableText textKey="auth_portal_shliach_desc" defaultText="Routes, contacts & team" />
               </p>
             </button>
 
@@ -302,10 +329,10 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
             >
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                 <Truck className="h-3.5 w-3.5 text-[#0D7A6B]" aria-hidden="true" />
-                <span>Volunteer</span>
+                <EditableText textKey="auth_portal_volunteer_title" defaultText="Volunteer" />
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500 leading-snug">
-                Drive route &amp; check in
+                <EditableText textKey="auth_portal_volunteer_desc" defaultText="Drive route & check in" />
               </p>
             </button>
           </div>
@@ -334,7 +361,7 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
         {mode === 'signup' && (
           <div>
             <label htmlFor="auth-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Full Name
+              <EditableText textKey="auth_label_fullname" defaultText="Full Name" />
             </label>
             <input
               id="auth-name"
@@ -350,7 +377,7 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
 
         <div>
           <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
-            Email Address
+            <EditableText textKey="auth_label_email" defaultText="Email Address" />
           </label>
           <div className="relative">
             <Mail
@@ -375,7 +402,7 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
               htmlFor="auth-password"
               className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              Password
+              <EditableText textKey="auth_label_password" defaultText="Password" />
             </label>
             <div className="relative">
               <KeyRound
@@ -401,7 +428,7 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
               htmlFor="auth-confirm-password"
               className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              Confirm Password
+              <EditableText textKey="auth_label_confirm_password" defaultText="Confirm Password" />
             </label>
             <input
               id="auth-confirm-password"
@@ -423,9 +450,13 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
           {mode === 'signin' && (
             <>
               <span>
-                {busy
-                  ? 'Signing in...'
-                  : `Sign In as ${selectedPortal === 'shliach' ? 'Shliach' : 'Volunteer'}`}
+                {busy ? (
+                  'Signing in...'
+                ) : selectedPortal === 'shliach' ? (
+                  <EditableText textKey="auth_cta_signin_shliach" defaultText="Sign In as Shliach" />
+                ) : (
+                  <EditableText textKey="auth_cta_signin_volunteer" defaultText="Sign In as Volunteer" />
+                )}
               </span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </>
@@ -433,10 +464,24 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
           {mode === 'signup' && (
             <>
               <UserPlus className="h-4 w-4" aria-hidden="true" />
-              <span>{busy ? 'Creating account...' : 'Create Account'}</span>
+              <span>
+                {busy ? (
+                  'Creating account...'
+                ) : (
+                  <EditableText textKey="auth_cta_signup" defaultText="Create Account" />
+                )}
+              </span>
             </>
           )}
-          {mode === 'reset' && <span>{busy ? 'Sending link...' : 'Send Reset Email'}</span>}
+          {mode === 'reset' && (
+            <span>
+              {busy ? (
+                'Sending link...'
+              ) : (
+                <EditableText textKey="auth_cta_reset" defaultText="Send Reset Email" />
+              )}
+            </span>
+          )}
         </button>
       </form>
 
@@ -456,7 +501,7 @@ export function AuthPanel({ onClose, isModal = false, sessionNotice }: AuthPanel
           >
             <ShieldCheck className="h-4 w-4 text-[#0D7A6B]" aria-hidden="true" />
             <span>
-              Continue with Google (
+              <EditableText textKey="auth_cta_google_prefix" defaultText="Continue with Google" /> (
               {mode === 'signup' ? 'Shliach' : selectedPortal === 'shliach' ? 'Shliach' : 'Volunteer'}
               )
             </span>

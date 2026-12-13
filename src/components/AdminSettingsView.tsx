@@ -22,6 +22,7 @@ import {
   WorkspaceSettings,
 } from '../types/app';
 import { formatCents } from '../lib/dedupe';
+import { EditableText } from './AdminEditable';
 import { AdminPricingPlansEditor } from './AdminPricingPlansEditor';
 import {
   Activity,
@@ -407,13 +408,20 @@ export function AdminSettingsView({
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-700">
             <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Admin Control Center</span>
+            <EditableText textKey="admin_kicker" defaultText="Admin Control Center" />
           </div>
           <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-slate-900">
-            Announcements, Promo Limits, Accounts &amp; History
+            <EditableText
+              textKey="admin_title"
+              defaultText="Announcements, Promo Limits, Accounts & History"
+            />
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Broadcast announcements, edit any text or price inline, manage Shliach &amp; Volunteer accounts, inspect activity history, and delete any record.
+            <EditableText
+              textKey="admin_subtitle"
+              multiline
+              defaultText="Broadcast announcements, edit any text or price inline, manage Shliach & Volunteer accounts, inspect activity history, and delete any record."
+            />
           </p>
         </div>
 
@@ -721,7 +729,7 @@ export function AdminSettingsView({
                           <input
                             type="number"
                             min="0"
-                            step="1"
+                            step="0.01"
                             value={draftNum}
                             onChange={(e) =>
                               setPriceOverrideEdits((prev) => ({ ...prev, [key]: e.target.value }))
@@ -914,10 +922,10 @@ export function AdminSettingsView({
                               onChange={(e) => setEditPlan(e.target.value as PlanTier)}
                               className="w-full min-h-[30px] rounded border border-slate-300 bg-white px-2 py-0.5 text-xs"
                             >
-                              <option value="starter">Free ($0/mo)</option>
-                              <option value="growth">Plus ($19/mo)</option>
-                              <option value="pro_plus">Pro Plus ($39/mo)</option>
-                              <option value="enterprise">Fleet &amp; Center ($79/mo)</option>
+                              <option value="starter">Starters ($0/mo)</option>
+                              <option value="growth">Small Community ($19/mo)</option>
+                              <option value="pro_plus">Average Community ($39/mo)</option>
+                              <option value="enterprise">Large Community ($79/mo)</option>
                             </select>
 
                             <div className="grid grid-cols-3 gap-1 text-[10px]">
@@ -975,12 +983,12 @@ export function AdminSettingsView({
                           <div>
                             <span className="font-medium text-slate-900">
                               {u.plan === 'starter'
-                                ? 'Free'
+                                ? 'Starters'
                                 : u.plan === 'growth'
-                                ? 'Plus'
+                                ? 'Small Community'
                                 : u.plan === 'pro_plus'
-                                ? 'Pro Plus'
-                                : 'Fleet & Center'}
+                                ? 'Average Community'
+                                : 'Large Community'}
                             </span>
                             {u.compedAccess && (
                               <span className="ml-2 text-emerald-700 font-medium">

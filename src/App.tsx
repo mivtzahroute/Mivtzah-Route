@@ -149,7 +149,12 @@ import { optimizeStopsFromStart, twoOptOptimizeIntermediates } from './lib/mapsH
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MivtzahBrandMark } from './components/MivtzahLogo';
 import { AuthPanel, PortalChoice } from './components/AuthPanel';
-import { AdminEditProvider, EditablePrice, EditableText } from './components/AdminEditable';
+import {
+  AdminEditProvider,
+  AdminPageFieldsDrawer,
+  EditablePrice,
+  EditableText,
+} from './components/AdminEditable';
 import { SelectedAddressPayload } from './components/AddressAutocompleteInput';
 import { AddressImportModal } from './components/AddressImportModal';
 import { CheckInModal, CheckInSubmission } from './components/CheckInModal';
@@ -207,6 +212,8 @@ export default function App() {
 
   // Admin Edit Mode, Announcements, Role Preview, Account Impersonation, Single Active Session
   const [editMode, setEditMode] = useState(false);
+  const [adminLandingPreview, setAdminLandingPreview] = useState(false);
+  const [fieldsDrawerOpen, setFieldsDrawerOpen] = useState(false);
   const [adminViewAs, setAdminViewAs] = useState<UserRole>('admin');
   const [impersonatedUser, setImpersonatedUser] = useState<UserProfile | null>(null);
   const [dismissedAnnouncement, setDismissedAnnouncement] = useState(false);
@@ -308,8 +315,9 @@ export default function App() {
     return profile?.role === 'volunteer' ? 'volunteer' : 'shliach';
   }, [impersonatedUser, isAdmin, adminViewAs, profile?.role]);
 
-  // Strict view flags: Shliach NEVER sees Admin tabs or Admin Edit Mode (even when Admin previews or logs into an account)
-  const isAdminView = isAdmin && !impersonatedUser && adminViewAs === 'admin';
+  // Strict view flags: Shliach/Volunteers never get Admin powers, while signed-in Admin can enable Edit Mode on any preview page
+  const canUseEditMode = isAdmin && !impersonatedUser;
+  const isAdminView = canUseEditMode && adminViewAs === 'admin';
   const isVolunteerMode = effectiveRole === 'volunteer';
 
   // Enforce strict role tab guards: Volunteers ONLY do routes; Shliach NEVER sees Admin tab
@@ -772,8 +780,13 @@ export default function App() {
       } else {
         delete nextOverrides[key];
       }
+      const nextBrandTitle =
+        key === 'brand_title'
+          ? value.trim() || 'Mivtzah Route'
+          : workspaceSettings.brandTitle;
       const saved = await saveWorkspaceSettings(user.uid, {
         ...workspaceSettings,
+        brandTitle: nextBrandTitle,
         textOverrides: nextOverrides,
       });
       setWorkspaceSettings(saved);
@@ -790,25 +803,31 @@ export default function App() {
   );
 
   const handleSavePriceOverride = useCallback(
-    async (key: string, valueUsd: number) => {
+    async (key: string, valueUsd: number | null) => {
       if (!user) return;
-      const nextPrices = {
-        ...(workspaceSettings.priceOverrides || {}),
-        [key]: Math.max(0, Math.round(valueUsd * 100) / 100),
-      };
+      const nextPrices = { ...(workspaceSettings.priceOverrides || {}) };
+      if (valueUsd === null) {
+        delete nextPrices[key];
+      } else {
+        nextPrices[key] = Math.max(0, Math.round(valueUsd * 100) / 100);
+      }
       const saved = await saveWorkspaceSettings(user.uid, {
         ...workspaceSettings,
         priceOverrides: nextPrices,
       });
       setWorkspaceSettings(saved);
       void logHistory({
-        action: 'edited price override',
+        action: valueUsd === null ? 'reset price override' : 'edited price override',
         entityType: 'settings',
         entityId: key,
         entityLabel: key,
-        details: `$${valueUsd.toFixed(2)}`,
+        details: valueUsd === null ? 'Reset to default' : `$${valueUsd.toFixed(2)}`,
       });
-      showToast(`Saved live price ($${valueUsd}).`);
+      showToast(
+        valueUsd === null
+          ? 'Reset price back to default.'
+          : `Saved live price ($${valueUsd.toFixed(2)}).`
+      );
     },
     [user, workspaceSettings, logHistory, showToast]
   );
@@ -840,8 +859,8 @@ export default function App() {
 
   const adminEditContextValue = useMemo(
     () => ({
-      isAdmin: isAdminView,
-      editMode: isAdminView && editMode,
+      isAdmin: canUseEditMode,
+      editMode: canUseEditMode && editMode,
       textOverrides: workspaceSettings.textOverrides || {},
       priceOverrides: workspaceSettings.priceOverrides || {},
       getText: (key: string, fallback: string) =>
@@ -854,7 +873,7 @@ export default function App() {
       onSavePriceOverride: handleSavePriceOverride,
     }),
     [
-      isAdminView,
+      canUseEditMode,
       editMode,
       workspaceSettings.textOverrides,
       workspaceSettings.priceOverrides,
@@ -2322,16 +2341,18 @@ export default function App() {
       entityId: activeOwnerUid,
       entityLabel: effectiveProfile?.displayName || effectiveProfile?.email || 'Account',
       details: isCancel
-        ? 'Downgraded to Free plan'
+        ? 'Downgraded to Starters plan'
         : `Plan: ${updates.plan}${
             updates.subscriptionMonthlyCents
-              ? ` ($${(updates.subscriptionMonthlyCents / 100).toFixed(2)}/mo)`
+              ? ` ($${(updates.subscriptionMonthlyCents / 100).toFixed(2)}/${
+                  updates.billingCycle === 'annual' ? 'yr' : 'mo'
+                })`
               : ''
           }`,
     });
     showToast(
       isCancel
-        ? 'Subscription canceled. Account moved to Free plan.'
+        ? 'Subscription canceled. Account moved to Starters plan.'
         : isPaidSub
         ? 'Payment completed! Subscription is now active.'
         : 'Updated subscription plan.'
@@ -2501,7 +2522,10 @@ export default function App() {
   // --- Computed UI values ---
 
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
-  const brandTitle = workspaceSettings.brandTitle || 'Mivtzah Route';
+  const brandTitle =
+    workspaceSettings.textOverrides?.brand_title ||
+    workspaceSettings.brandTitle ||
+    'Mivtzah Route';
   const livePlanLimits = useMemo(
     () =>
       getPlanLimits(
@@ -2541,13 +2565,47 @@ export default function App() {
     return stops.some((s) => !s.checkedIn && s.id !== checkInTargetStop.id);
   }, [checkInTargetStop, stops]);
 
-  const mainMenuItems: Array<{ id: NavTab; label: string; icon: typeof FolderKanban }> = [
-    { id: 'projects', label: 'Projects', icon: FolderKanban },
-    { id: 'drive', label: 'Do Route', icon: Play },
-    { id: 'contacts', label: 'Contacts', icon: MapPin },
-    { id: 'reports', label: 'Volunteers & Reports', icon: Users },
-    { id: 'history', label: 'History', icon: History },
-    ...(isAdminView ? [{ id: 'admin' as NavTab, label: 'Admin', icon: Shield }] : []),
+  const currentEditablePageTitle = useMemo(() => {
+    if (canUseEditMode && editMode && adminLandingPreview) return 'Landing & Sign-In';
+    if (isVolunteerMode) return 'Volunteer Portal';
+    switch (activeTab) {
+      case 'projects':
+        return 'Projects';
+      case 'routes':
+        return 'Route Planner';
+      case 'drive':
+        return 'Do Route';
+      case 'contacts':
+        return 'Contacts Directory';
+      case 'reports':
+        return 'Volunteers & Reports';
+      case 'history':
+        return 'History';
+      case 'settings_account':
+        return 'Account & Settings';
+      case 'settings_plans':
+        return 'Plans & Pricing';
+      case 'admin':
+        return 'Admin';
+      default:
+        return 'Workspace';
+    }
+  }, [canUseEditMode, editMode, adminLandingPreview, isVolunteerMode, activeTab]);
+
+  const mainMenuItems: Array<{
+    id: NavTab;
+    label: string;
+    textKey: string;
+    icon: typeof FolderKanban;
+  }> = [
+    { id: 'projects', label: 'Projects', textKey: 'nav_projects', icon: FolderKanban },
+    { id: 'drive', label: 'Do Route', textKey: 'nav_drive', icon: Play },
+    { id: 'contacts', label: 'Contacts', textKey: 'nav_contacts', icon: MapPin },
+    { id: 'reports', label: 'Volunteers & Reports', textKey: 'nav_reports', icon: Users },
+    { id: 'history', label: 'History', textKey: 'nav_history', icon: History },
+    ...(isAdminView
+      ? [{ id: 'admin' as NavTab, label: 'Admin', textKey: 'nav_admin', icon: Shield }]
+      : []),
   ];
 
   const renderSidebarContent = (onNavigate?: () => void) => (
@@ -2565,7 +2623,10 @@ export default function App() {
           <MivtzahBrandMark size="sm" />
           <div className="min-w-0">
             <p className="font-display text-sm font-bold tracking-tight text-white truncate">
-              {brandTitle}
+              <EditableText
+                textKey="brand_title"
+                defaultText={workspaceSettings.brandTitle || 'Mivtzah Route'}
+              />
             </p>
             <p className="text-[11px] text-teal-200/80 truncate">{planBadgeLabel}</p>
           </div>
@@ -2573,7 +2634,7 @@ export default function App() {
 
         <div>
           <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-teal-200/60">
-            Main Menu
+            <EditableText textKey="sidebar_main_menu" defaultText="Main Menu" />
           </p>
           <nav aria-label="Workspace navigation" className="space-y-0.5">
             {mainMenuItems.map((item) => {
@@ -2595,7 +2656,9 @@ export default function App() {
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">
+                    <EditableText textKey={item.textKey} defaultText={item.label} />
+                  </span>
                 </button>
               );
             })}
@@ -2605,22 +2668,28 @@ export default function App() {
 
       {/* Bottom Usage Quotas + Increase Limits + Settings & Payment (Left Side!) */}
       <div className="p-3.5 space-y-4 border-t border-teal-800/70">
-        {/* Live Usage Meters matching Screenshot 1/2/4 */}
+        {/* Live Usage Meters */}
         <div className="space-y-2 px-1 text-[11px] text-teal-100/85">
           <div className="flex items-center justify-between">
-            <span className="truncate">Projects</span>
+            <span className="truncate">
+              <EditableText textKey="sidebar_quota_projects" defaultText="Projects" />
+            </span>
             <span className="font-mono text-teal-50 tabular-nums">
               {projects.length} of {livePlanLimits.maxProjectsNum ?? '∞'}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="truncate">Volunteers</span>
+            <span className="truncate">
+              <EditableText textKey="sidebar_quota_volunteers" defaultText="Volunteers" />
+            </span>
             <span className="font-mono text-teal-50 tabular-nums">
               {volunteers.length} of {livePlanLimits.maxVolunteersNum ?? '∞'}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="truncate">Max Stops</span>
+            <span className="truncate">
+              <EditableText textKey="sidebar_quota_max_stops" defaultText="Max Stops" />
+            </span>
             <span className="font-mono text-teal-50 tabular-nums">
               {highestRouteStops} of {livePlanLimits.maxStopsPerRouteNum ?? '∞'}
             </span>
@@ -2634,14 +2703,14 @@ export default function App() {
             }}
             className="mt-2 min-h-[34px] w-full rounded-full border border-teal-300/45 bg-transparent px-3 py-1.5 text-xs font-medium text-teal-50 hover:bg-[#0A6A5E] transition-colors cursor-pointer"
           >
-            Upgrade Now
+            <EditableText textKey="sidebar_upgrade_btn" defaultText="Upgrade Now" />
           </button>
         </div>
 
         {/* SETTINGS Section on Left Side (Settings/Account + Plans & Payment) */}
         <div className="space-y-0.5 pt-1 border-t border-teal-800/60">
           <p className="px-2.5 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-teal-200/60">
-            Settings
+            <EditableText textKey="sidebar_settings_heading" defaultText="Settings" />
           </p>
           <button
             type="button"
@@ -2656,7 +2725,7 @@ export default function App() {
             }`}
           >
             <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Account &amp; Settings</span>
+            <EditableText textKey="nav_account" defaultText="Account & Settings" />
           </button>
           <button
             type="button"
@@ -2671,7 +2740,7 @@ export default function App() {
             }`}
           >
             <CreditCard className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Plans &amp; Payment</span>
+            <EditableText textKey="nav_plans" defaultText="Plans & Payment" />
           </button>
 
           <button
@@ -2683,12 +2752,12 @@ export default function App() {
             className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-teal-100/85 hover:bg-[#085E53] hover:text-white transition-colors cursor-pointer"
           >
             <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>AI Help</span>
+            <EditableText textKey="nav_ai_help" defaultText="AI Help" />
           </button>
         </div>
 
-        {/* Admin Role Preview Switcher + Edit Mode (only for Admin accounts!) */}
-        {isAdmin && (
+        {/* Admin Role Preview Switcher + Edit Mode (accessible on all role views for Admin!) */}
+        {canUseEditMode && (
           <div className="rounded-lg bg-[#003E36] p-2 space-y-2 border border-teal-800/70">
             <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-teal-200/80">
               <span className="inline-flex items-center gap-1">
@@ -2702,11 +2771,12 @@ export default function App() {
                   key={roleOpt}
                   type="button"
                   onClick={() => {
+                    setAdminLandingPreview(false);
                     setAdminViewAs(roleOpt);
                     onNavigate?.();
                   }}
                   className={`rounded px-1.5 py-1 text-[10px] font-semibold capitalize cursor-pointer ${
-                    adminViewAs === roleOpt
+                    !adminLandingPreview && adminViewAs === roleOpt
                       ? 'bg-[#0D7A6B] text-white'
                       : 'text-teal-200 hover:bg-[#085E53]'
                   }`}
@@ -2715,20 +2785,24 @@ export default function App() {
                 </button>
               ))}
             </div>
-            {isAdminView && (
-              <button
-                type="button"
-                onClick={() => setEditMode((prev) => !prev)}
-                className={`w-full inline-flex items-center justify-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold cursor-pointer ${
-                  editMode
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'bg-[#0A6A5E] text-white hover:bg-[#0D7A6B]'
-                }`}
-              >
-                <Pencil className="h-3 w-3" aria-hidden="true" />
-                <span>{editMode ? 'Exit Edit Mode' : 'Admin Edit Mode'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditMode((prev) => {
+                  const next = !prev;
+                  if (!next) setAdminLandingPreview(false);
+                  return next;
+                });
+              }}
+              className={`w-full inline-flex items-center justify-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                editMode
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-[#0A6A5E] text-white hover:bg-[#0D7A6B]'
+              }`}
+            >
+              <Pencil className="h-3 w-3" aria-hidden="true" />
+              <span>{editMode ? 'Exit Edit Mode' : 'Admin Edit Mode'}</span>
+            </button>
           </div>
         )}
 
@@ -2829,22 +2903,104 @@ export default function App() {
               </div>
             )}
 
-            {/* Admin Edit Mode Indicator Bar */}
-            {isAdminView && editMode && (
-              <div className="border-b border-amber-300 bg-amber-100 px-4 py-1.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-medium">
-                  <Pencil className="h-3.5 w-3.5 text-amber-800" aria-hidden="true" />
-                  <span>
-                    Admin Edit Mode Active — Click any dashed text or dollar price to edit live.
-                  </span>
+            {/* Admin Edit Mode Indicator Bar + Cross-Page Jump + Page Fields Drawer */}
+            {canUseEditMode && editMode && (
+              <div className="sticky top-0 z-50 border-b border-amber-300 bg-amber-100 px-4 py-2 text-xs text-amber-950 space-y-2 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Pencil className="h-3.5 w-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                    <span>
+                      Admin Edit Mode — Click any dashed text or dollar price on{' '}
+                      <span className="underline">{currentEditablePageTitle}</span> to edit live.
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFieldsDrawerOpen(true)}
+                      className="rounded-full bg-[#005147] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#0A6A5E] cursor-pointer"
+                    >
+                      Edit All Texts &amp; Prices on Page
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(false);
+                        setAdminLandingPreview(false);
+                        setFieldsDrawerOpen(false);
+                      }}
+                      className="rounded-full border border-amber-400 bg-white px-3 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-50 cursor-pointer"
+                    >
+                      Done Editing
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditMode(false)}
-                  className="rounded-full border border-amber-400 bg-white px-3 py-0.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-50 cursor-pointer"
-                >
-                  Done Editing
-                </button>
+
+                {/* Quick Jump across every page in the app */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-semibold text-amber-900 mr-1">Edit Page:</span>
+                  <button
+                    type="button"
+                    onClick={() => setAdminLandingPreview(true)}
+                    className={`rounded-full px-2.5 py-0.5 font-semibold cursor-pointer ${
+                      adminLandingPreview
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-amber-300 bg-white text-amber-950 hover:bg-amber-50'
+                    }`}
+                  >
+                    Landing &amp; Sign-In
+                  </button>
+                  {(
+                    [
+                      { label: 'Projects', tab: 'projects' as NavTab },
+                      { label: 'Route Planner', tab: 'routes' as NavTab },
+                      { label: 'Do Route', tab: 'drive' as NavTab },
+                      { label: 'Contacts', tab: 'contacts' as NavTab },
+                      { label: 'Volunteers & Reports', tab: 'reports' as NavTab },
+                      { label: 'History', tab: 'history' as NavTab },
+                      { label: 'Account', tab: 'settings_account' as NavTab },
+                      { label: 'Plans & Pricing', tab: 'settings_plans' as NavTab },
+                      { label: 'Admin', tab: 'admin' as NavTab },
+                    ] as const
+                  ).map((item) => {
+                    const active =
+                      !adminLandingPreview && !isVolunteerMode && activeTab === item.tab;
+                    return (
+                      <button
+                        key={item.tab}
+                        type="button"
+                        onClick={() => {
+                          setAdminLandingPreview(false);
+                          if (adminViewAs === 'volunteer' || item.tab === 'admin') {
+                            setAdminViewAs('admin');
+                          }
+                          setActiveTab(item.tab);
+                        }}
+                        className={`rounded-full px-2.5 py-0.5 font-semibold cursor-pointer ${
+                          active
+                            ? 'bg-slate-900 text-white'
+                            : 'border border-amber-300 bg-white text-amber-950 hover:bg-amber-50'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminLandingPreview(false);
+                      setAdminViewAs('volunteer');
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 font-semibold cursor-pointer ${
+                      !adminLandingPreview && isVolunteerMode
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-amber-300 bg-white text-amber-950 hover:bg-amber-50'
+                    }`}
+                  >
+                    Volunteer Portal
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2877,19 +3033,22 @@ export default function App() {
               </div>
             )}
 
-            {/* Signed Out View — Short, Clean Copy */}
+            {/* Signed Out View OR Admin Landing & Sign-In Preview */}
             {!authReady ? (
               <div className="flex flex-1 items-center justify-center p-8 text-sm text-slate-500">
                 Loading {brandTitle}...
               </div>
-            ) : !user ? (
+            ) : !user || (canUseEditMode && editMode && adminLandingPreview) ? (
               <div className="flex flex-1 flex-col lg:grid lg:grid-cols-12 min-h-screen">
                 {/* Left Brand Panel — matches workspace deep forest-teal (#005147) sidebar */}
                 <aside className="bg-[#005147] text-white lg:col-span-5 xl:col-span-5 flex flex-col justify-between px-7 py-10 sm:px-12 sm:py-14">
                   <div className="flex items-center gap-3">
                     <MivtzahBrandMark size="md" />
                     <span className="font-display text-lg font-bold tracking-tight text-white">
-                      {brandTitle}
+                      <EditableText
+                        textKey="brand_title"
+                        defaultText={workspaceSettings.brandTitle || 'Mivtzah Route'}
+                      />
                     </span>
                   </div>
 
@@ -2911,19 +3070,42 @@ export default function App() {
 
                     <div className="pt-4 border-t border-teal-800/80 divide-y divide-teal-800/70 text-xs sm:text-sm text-teal-50/90">
                       <div className="py-3 flex items-center justify-between gap-4">
-                        <span className="font-medium text-white">No-doubles lock per project</span>
-                        <span className="text-teal-200/75 text-xs">Automatic</span>
+                        <span className="font-medium text-white">
+                          <EditableText
+                            textKey="hero_feat_1_title"
+                            defaultText="No-doubles lock per project"
+                          />
+                        </span>
+                        <span className="text-teal-200/75 text-xs">
+                          <EditableText textKey="hero_feat_1_badge" defaultText="Automatic" />
+                        </span>
                       </div>
                       <div className="py-3 flex items-center justify-between gap-4">
-                        <span className="font-medium text-white">Optimize from start &amp; auto-divide</span>
-                        <span className="text-teal-200/75 text-xs">1-Click</span>
+                        <span className="font-medium text-white">
+                          <EditableText
+                            textKey="hero_feat_2_title"
+                            defaultText="Optimize from start & auto-divide"
+                          />
+                        </span>
+                        <span className="text-teal-200/75 text-xs">
+                          <EditableText textKey="hero_feat_2_badge" defaultText="1-Click" />
+                        </span>
                       </div>
                       <div className="py-3 flex items-center justify-between gap-4">
-                        <span className="font-medium text-white">Shliach &amp; Volunteer portals</span>
-                        <span className="text-teal-200/75 text-xs">Built-in GPS</span>
+                        <span className="font-medium text-white">
+                          <EditableText
+                            textKey="hero_feat_3_title"
+                            defaultText="Shliach & Volunteer portals"
+                          />
+                        </span>
+                        <span className="text-teal-200/75 text-xs">
+                          <EditableText textKey="hero_feat_3_badge" defaultText="Built-in GPS" />
+                        </span>
                       </div>
                       <div className="py-3 flex items-center justify-between gap-4">
-                        <span className="font-medium text-white">Simple plans</span>
+                        <span className="font-medium text-white">
+                          <EditableText textKey="hero_feat_4_title" defaultText="Simple plans" />
+                        </span>
                         <span className="font-mono tabular-nums text-teal-200 text-xs">
                           <EditablePrice priceKey="tier_price_starter" defaultUsd={0} />–
                           <EditablePrice priceKey="tier_price_enterprise" defaultUsd={79} />/mo
@@ -2933,7 +3115,10 @@ export default function App() {
                   </div>
 
                   <p className="text-xs text-teal-200/65">
-                    {brandTitle} · Outreach Route Planning &amp; Field Dispatch
+                    <EditableText
+                      textKey="hero_footer"
+                      defaultText={`${brandTitle} · Outreach Route Planning & Field Dispatch`}
+                    />
                   </p>
                 </aside>
 
@@ -2948,7 +3133,12 @@ export default function App() {
                 <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 space-y-4">
                   <div className="flex items-center gap-2.5 text-slate-900">
                     <MailCheck className="h-5 w-5 text-[#0D7A6B]" aria-hidden="true" />
-                    <h1 className="font-display text-lg font-semibold">Verify your email to continue</h1>
+                    <h1 className="font-display text-lg font-semibold">
+                      <EditableText
+                        textKey="verify_email_title"
+                        defaultText="Verify your email to continue"
+                      />
+                    </h1>
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">
                     We sent a verification link to <strong>{user.email}</strong>. Click the link in your inbox, then press <strong>Refresh Verification</strong>.
@@ -2975,7 +3165,7 @@ export default function App() {
                       className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full bg-[#0D7A6B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0A6357] cursor-pointer"
                     >
                       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Refresh Verification</span>
+                      <EditableText textKey="verify_refresh_btn" defaultText="Refresh Verification" />
                     </button>
                     <button
                       type="button"
@@ -2986,7 +3176,7 @@ export default function App() {
                       }}
                       className="min-h-[38px] rounded-full border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                     >
-                      Resend Email
+                      <EditableText textKey="verify_resend_btn" defaultText="Resend Email" />
                     </button>
                     <button
                       type="button"
@@ -3008,12 +3198,36 @@ export default function App() {
                     <div className="flex items-center gap-2.5 min-w-0">
                       <MivtzahBrandMark size="sm" />
                       <div className="min-w-0">
-                        <p className="font-display text-sm font-bold truncate">{brandTitle}</p>
-                        <p className="text-[11px] text-teal-200 truncate">Volunteer Route Mode</p>
+                        <p className="font-display text-sm font-bold truncate">
+                          <EditableText
+                            textKey="brand_title"
+                            defaultText={workspaceSettings.brandTitle || 'Mivtzah Route'}
+                          />
+                        </p>
+                        <p className="text-[11px] text-teal-200 truncate">
+                          <EditableText
+                            textKey="vol_mode_subtitle"
+                            defaultText="Volunteer Route Mode"
+                          />
+                        </p>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {canUseEditMode && (
+                        <button
+                          type="button"
+                          onClick={() => setEditMode((prev) => !prev)}
+                          className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold cursor-pointer ${
+                            editMode
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'border border-teal-300/40 text-teal-50 hover:bg-[#0A6A5E]'
+                          }`}
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          <span>{editMode ? 'Editing On' : 'Edit Mode'}</span>
+                        </button>
+                      )}
                       {routes.length > 1 && (
                         <select
                           aria-label="Select assigned route"
@@ -3074,10 +3288,14 @@ export default function App() {
                     <div className="mx-auto max-w-md px-4 py-16 text-center space-y-3">
                       <Navigation className="mx-auto h-9 w-9 text-slate-400" aria-hidden="true" />
                       <h1 className="font-display text-lg font-bold text-slate-900">
-                        No Routes Assigned Yet
+                        <EditableText textKey="vol_empty_title" defaultText="No Routes Assigned Yet" />
                       </h1>
                       <p className="text-xs text-slate-600">
-                        Your Shliach will assign a route to your email ({user.email}). Once assigned, it will appear right here.
+                        <EditableText
+                          textKey="vol_empty_desc"
+                          multiline
+                          defaultText={`Your Shliach will assign a route to your email (${user.email}). Once assigned, it will appear right here.`}
+                        />
                       </p>
                     </div>
                   ) : (
@@ -3659,6 +3877,12 @@ export default function App() {
                 <PermissionsPromptModal enabled={Boolean(user)} />
               </div>
             )}
+
+            <AdminPageFieldsDrawer
+              open={canUseEditMode && editMode && fieldsDrawerOpen}
+              pageTitle={currentEditablePageTitle}
+              onClose={() => setFieldsDrawerOpen(false)}
+            />
           </div>
         </AdminEditProvider>
       </APIProvider>
